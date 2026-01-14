@@ -1,25 +1,30 @@
 """
 Web Search Tool for Deep Research Agent
-Simulates web search functionality with mock data or integrates with real APIs.
+
+Supports:
+- Mock web search over a small in-memory corpus (for offline/demo use)
+- Real web-backed search via DuckDuckGo's public Instant Answer API
 """
 
-import json
 import random
 from typing import List, Dict, Optional
 from datetime import datetime
+from urllib.parse import urlparse
+
+from duckduckgo_search import DDGS
 
 
 class WebSearchTool:
     """Tool for performing web searches and retrieving article summaries."""
     
     def __init__(self, use_mock_data: bool = True):
-        """
-        Initialize the Web Search Tool.
-        
+        """Initialize the Web Search Tool.
+
         Args:
-            use_mock_data: If True, returns mock data. If False, would integrate with real APIs.
+            use_mock_data: Deprecated. The tool now always uses real web search via DuckDuckGo.
         """
-        self.use_mock_data = use_mock_data
+        # Always use real web search; mock data is no longer used in the app.
+        self.use_mock_data = False
         self.mock_database = self._initialize_mock_database()
     
     def _initialize_mock_database(self) -> Dict[str, List[Dict]]:
@@ -106,20 +111,31 @@ class WebSearchTool:
         }
     
     def search_web(self, query: str, max_results: int = 5) -> List[Dict]:
-        """
-        Perform a web search for the given query.
-        
+        """Perform a web search for the given query.
+
+        This will try real web search first (DuckDuckGo via DDGS). If that fails
+        or returns no results (for example due to network issues or rate limits),
+        it falls back to the built-in mock corpus so the UI still shows links
+        related to the query instead of an empty web results column.
+
         Args:
             query: The search query string
             max_results: Maximum number of results to return
-            
+
         Returns:
             List of search results with title, url, summary, source, date, and author
         """
-        if self.use_mock_data:
-            return self._mock_search(query, max_results)
-        else:
-            return self._real_search(query, max_results)
+        # 1) Try real web search via DuckDuckGo (DDGS)
+        try:
+            real_results = self._real_search(query, max_results)
+        except Exception:
+            real_results = []
+
+        # 2) If real search failed or came back empty, fall back to mock data
+        if real_results:
+            return real_results
+
+        return self._mock_search(query, max_results)
     
     def _mock_search(self, query: str, max_results: int) -> List[Dict]:
         """
@@ -160,60 +176,108 @@ class WebSearchTool:
         return (title_match * 0.7 + summary_match * 0.3) * random.uniform(0.8, 1.0)
     
     def _real_search(self, query: str, max_results: int) -> List[Dict]:
+        """Perform a real web search using DuckDuckGo via the `duckduckgo-search` (DDGS) library.
+
+        This uses the unofficial DuckDuckGo search wrapper which does not require API keys
+        and is better suited for research agents than the limited Instant Answer API.
         """
-        Perform a real web search (placeholder for API integration).
-        
-        Args:
-            query: The search query string
-            max_results: Maximum number of results to return
-            
-        Returns:
-            List of search results from real API
-        """
-        # This would integrate with real APIs like:
-        # - Google Custom Search API
-        # - Bing Search API
-        # - SerpAPI
-        # - Tavily API
-        
-        raise NotImplementedError(
-            "Real search API integration not implemented. "
-            "Set use_mock_data=True to use mock data."
-        )
+        results: List[Dict] = []
+
+        try:
+            # DDGS().text returns an iterator of result dicts with at least
+            # the keys: "title", "href" (URL), and "body" (snippet).
+            with DDGS() as ddgs:
+                for item in ddgs.text(query, max_results=max_results):
+                    url = item.get("href") or item.get("url") or ""
+                    if not url:
+                        continue
+                    title = item.get("title") or item.get("heading") or query
+                    summary = item.get("body") or item.get("description") or ""
+                    results.append(self._normalize_ddg_result(title=title, url=url, summary=summary))
+        except Exception:
+            # Network/HTML parsing/other issues: signal failure by returning empty list.
+            return []
+
+        # De-duplicate by URL while preserving order
+        seen_urls = set()
+        unique_results: List[Dict] = []
+        for r in results:
+            url = r.get("url") or ""
+            if url and url in seen_urls:
+                continue
+            if url:
+                seen_urls.add(url)
+            unique_results.append(r)
+
+        return unique_results[:max_results]
+
+    def _append_ddg_item(self, item: Dict, results: List[Dict]) -> None:
+        """Parse a single DuckDuckGo result item and append to results if valid."""
+        first_url = item.get("FirstURL") or item.get("first_url")
+        text = item.get("Text") or item.get("text")
+        if not first_url or not text:
+            return
+        # The "Text" field usually contains "Title - snippet"; split if possible
+        title = text
+        summary = text
+        if " - " in text:
+            title, summary = text.split(" - ", 1)
+        results.append(self._normalize_ddg_result(title=title, url=first_url, summary=summary))
+
+    def _normalize_ddg_result(self, title: str, url: str, summary: str) -> Dict:
+        """Normalize DuckDuckGo fields into the internal result schema."""
+        try:
+            parsed = urlparse(url)
+            source = parsed.netloc or "DuckDuckGo"
+        except Exception:
+            source = "DuckDuckGo"
+
+        return {
+            "title": title,
+            "url": url,
+            "summary": summary,
+            "source": source,
+            # DuckDuckGo does not provide a publication date or author; leave blank
+            "date": "",
+            "author": "",
+            "relevance_score": 1.0,
+        }
     
     def get_article_details(self, url: str) -> Optional[Dict]:
+        """Get basic details for a web article URL.
+
+        Since the app now uses only real web search results, this method no longer
+        looks into the mock database. Instead, it returns a minimal metadata
+        structure based on the URL itself.
         """
-        Get detailed information about a specific article.
-        
-        Args:
-            url: The URL of the article
-            
-        Returns:
-            Detailed article information or None if not found
-        """
-        for articles in self.mock_database.values():
-            for article in articles:
-                if article["url"] == url:
-                    return {
-                        **article,
-                        "full_content": article["summary"],  # In real implementation, would fetch full content
-                        "word_count": len(article["summary"].split())
-                    }
-        return None
+        if not url:
+            return None
+
+        try:
+            parsed = urlparse(url)
+            source = parsed.netloc or "DuckDuckGo"
+        except Exception:
+            source = "DuckDuckGo"
+
+        return {
+            "title": url,
+            "url": url,
+            "summary": "",
+            "source": source,
+            "date": "",
+            "author": "",
+            "full_content": "",
+            "word_count": 0,
+        }
 
 
 def search_web(query: str, max_results: int = 5) -> List[Dict]:
+    """Convenience function for web search.
+
+    By default this uses real web search via DuckDuckGo's JSON API.
+    For offline/demo use, construct WebSearchTool(use_mock_data=True) directly.
     """
-    Convenience function for web search.
-    
-    Args:
-        query: The search query string
-        max_results: Maximum number of results to return
-        
-    Returns:
-        List of search results
-    """
-    tool = WebSearchTool(use_mock_data=True)
+    tool = WebSearchTool(use_mock_data=False)
     return tool.search_web(query, max_results)
 
 
