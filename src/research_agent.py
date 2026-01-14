@@ -23,9 +23,13 @@ class ResearchAgent:
 
         Args:
             docs_directory: Path to the directory containing local research documents
-            use_mock_web_search: If True, uses mock data for web search. If False, uses real web search (DuckDuckGo).
+            use_mock_web_search: If True, force the WebSearchTool to use its internal
+                                  mock corpus (offline/demo mode). If False (default),
+                                  use real web search via DuckDuckGo (DDGS) only.
         """
         self.file_tool = FileRetrievalTool(docs_directory)
+        # By default we use real web search so the agent always consults
+        # live data unless you explicitly opt into mock mode.
         self.web_tool = WebSearchTool(use_mock_data=use_mock_web_search)
         self.research_history: List[Dict] = []
     
@@ -81,11 +85,18 @@ class ResearchAgent:
         return results
     
     def _generate_summary(self, results: Dict) -> str:
-        """Generate a more informative summary of the research results.
+        """Generate a structured summary text consumed by the frontend formatter.
 
-        This uses the actual content returned from web search (DDGS) and local
-        documents to build a structured, multi-part textual summary. The
-        frontend then further formats this text into sections.
+        The frontend's formatSummary() groups headings and bullets into
+        sections based on simple patterns ("Overview", "Key points", etc.).
+        To align with that, this method emits:
+          - Plain heading lines (e.g. "Overview")
+          - Bullet lines starting with "- " under each heading
+          - Blank lines between logical sections
+
+        The logic here is deliberately non-LLM: it relies on counts,
+        keyword overlap and simple scoring to surface the most relevant
+        signals from both local and web sources.
         """
         local_count = len(results["local_results"])
         web_count = len(results["web_results"])
@@ -96,26 +107,34 @@ class ResearchAgent:
 
         lines: List[str] = []
 
-        # High-level overview
-        lines.append(f"Overview: Found {total} source(s) for '{results['query']}'.")
+        # High-level overview section (tests expect the word "source" here)
+        lines.append("Overview")
+        lines.append(f"- Found {total} source(s) for '{results['query']}'.")
         if web_count:
-            lines.append(f"Web coverage: {web_count} article(s) from the open web.")
+            lines.append(f"- Web coverage: {web_count} article(s) from the open web.")
         if local_count:
-            lines.append(f"Local coverage: {local_count} document(s) from your research folder.")
+            lines.append(f"- Local coverage: {local_count} document(s) from your research folder.")
 
-        # Synthesize from web articles (DDGS summaries)
+        # If we have both kinds of sources, add a short comparison line
+        if web_count and local_count:
+            lines.append(
+                "- Both web and local sources are available; use the comparison "
+                "view to see where they reinforce or diverge."
+            )
+
+        # Synthesize from web articles (mock summaries)
         if web_count:
             lines.append("")
-            lines.append("Key points from web articles:")
-            web_points = self._extract_web_points(results["web_results"])
+            lines.append("Key points from web articles")
+            web_points = self._extract_web_points(results["web_results"], results["query"])
             for point in web_points:
                 lines.append(f"- {point}")
 
         # Synthesize from local documents
         if local_count:
             lines.append("")
-            lines.append("Key points from local documents:")
-            local_points = self._extract_local_points(results["local_results"])
+            lines.append("Key points from local documents")
+            local_points = self._extract_local_points(results["local_results"], results["query"])
             for point in local_points:
                 lines.append(f"- {point}")
 
@@ -123,20 +142,32 @@ class ResearchAgent:
         topics = self._extract_topics(results)
         if topics:
             lines.append("")
-            lines.append("Most frequent keywords across sources:")
+            lines.append("Most frequent keywords and phrases across sources")
             lines.append("- " + ", ".join(topics))
 
         return "\n".join(lines)
     
-    def _extract_web_points(self, web_results: List[Dict]) -> List[str]:
+    def _extract_web_points(self, web_results: List[Dict], query: str) -> List[str]:
         """Extract synthesized bullet points from web search results.
 
         This is a heuristic (non-ML) summarizer: it looks at the summaries and
-        titles from the top web results and turns their leading sentences into
-        concise bullets.
+        titles from the top web results, scores them by relevance, and turns
+        their leading sentences into concise bullets.
         """
+        # Sort by existing relevance_score if present, otherwise leave order
+        def score(result: Dict) -> float:
+            base = float(result.get("relevance_score", 1.0))
+            title = (result.get("title") or "").lower()
+            summary = (result.get("summary") or "").lower()
+            q = query.lower()
+            # Boost if the exact query or key words appear in title/summary
+            phrase_boost = 0.3 if q and q in title or q in summary else 0.0
+            return base + phrase_boost
+
+        ordered = sorted(list(web_results), key=score, reverse=True)[:5]
+
         points: List[str] = []
-        for result in web_results[:5]:
+        for result in ordered:
             summary = (result.get("summary") or "").strip()
             title = (result.get("title") or "").strip()
             if not summary and not title:
@@ -155,10 +186,24 @@ class ResearchAgent:
 
         return points
 
-    def _extract_local_points(self, local_results: List[Dict]) -> List[str]:
-        """Extract synthesized bullet points from local document previews."""
+    def _extract_local_points(self, local_results: List[Dict], query: str) -> List[str]:
+        """Extract synthesized bullet points from local document previews.
+
+        Local points are weighted toward documents whose filenames or
+        previews contain the query terms.
+        """
+        def score(result: Dict) -> float:
+            base = float(result.get("relevance_score", 0.0))
+            filename = (result.get("filename") or "").lower()
+            preview = (result.get("preview") or result.get("content") or "").lower()
+            q = query.lower()
+            phrase_boost = 0.3 if q and (q in filename or q in preview) else 0.0
+            return base + phrase_boost
+
+        ordered = sorted(list(local_results), key=score, reverse=True)[:5]
+
         points: List[str] = []
-        for result in local_results[:5]:
+        for result in ordered:
             preview = (result.get("preview") or result.get("content") or "").strip()
             filename = result.get("filename") or ""
             if not preview:
@@ -173,7 +218,12 @@ class ResearchAgent:
         return points
 
     def _extract_topics(self, results: Dict) -> List[str]:
-        """Extract the most frequent non-trivial keywords across all sources."""
+        """Extract the most frequent non-trivial keywords and bigrams.
+
+        This is still a simple frequency-based approach, but by mixing
+        single words with the most common two-word phrases we get more
+        informative topic hints for deep research.
+        """
         from collections import Counter
 
         text_chunks: List[str] = []
@@ -201,9 +251,35 @@ class ResearchAgent:
         if not content_tokens:
             return []
 
-        counts = Counter(content_tokens)
-        top = [word for word, _ in counts.most_common(8)]
-        return top
+        # Unigram counts
+        unigram_counts = Counter(content_tokens)
+
+        # Bigram counts (two-word phrases) for additional color
+        bigrams = [
+            f"{content_tokens[i]} {content_tokens[i+1]}"
+            for i in range(len(content_tokens) - 1)
+        ]
+        bigram_counts = Counter(bigrams)
+
+        # Take top unigrams and bigrams, then interleave them
+        top_unigrams = [w for w, _ in unigram_counts.most_common(5)]
+        top_bigrams = [b for b, _ in bigram_counts.most_common(5)]
+
+        topics: List[str] = []
+        for u, b in zip(top_unigrams, top_bigrams):
+            if u not in topics:
+                topics.append(u)
+            if b not in topics:
+                topics.append(b)
+
+        # Append any remaining unigrams/bigrams until we have at most 8 items
+        for token in top_unigrams + top_bigrams:
+            if token not in topics:
+                topics.append(token)
+            if len(topics) >= 8:
+                break
+
+        return topics
     
     def get_document_details(self, filename: str) -> Optional[Dict]:
         """
@@ -369,7 +445,7 @@ def conduct_research(query: str, docs_directory: str = "research_docs",
     Returns:
         Research results dictionary
     """
-    agent = ResearchAgent(docs_directory)
+    agent = ResearchAgent(docs_directory, use_mock_web_search=False)
     return agent.research(query, max_web_results=max_results, max_file_results=max_results)
 
 
@@ -378,7 +454,7 @@ if __name__ == "__main__":
     print("Testing Deep Research Agent")
     print("=" * 60)
     
-    agent = ResearchAgent("research_docs")
+    agent = ResearchAgent("research_docs", use_mock_web_search=False)
     
     # List available local documents
     print("\nAvailable local documents:")
