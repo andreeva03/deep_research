@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Deep Research Agent</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+    <!-- Navigation -->
+    <nav class="navbar">
+        <div class="nav-container">
+            <div class="nav-brand">
+                <span class="logo-icon">🔬</span>
+                <span class="logo-text">Deep Research Agent</span>
+            </div>
+            <div class="nav-menu">
+                <button class="nav-link active" data-section="search">Search</button>
+                <button class="nav-link" data-section="documents">Documents</button>
+                <button class="nav-link" data-section="history">History</button>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="main-content">
+        <!-- Hero Section -->
+        <section class="hero">
+            <div class="hero-content">
+                <h1 class="hero-title">Research Smarter, Not Harder</h1>
+                <p class="hero-subtitle">AI-powered research combining local documents and web search for comprehensive insights</p>
+            </div>
+            <div class="hero-visual">
+                <div class="floating-card card-1">📚</div>
+                <div class="floating-card card-2">🌐</div>
+                <div class="floating-card card-3">🤖</div>
+            </div>
+        </section>
+
+        <!-- Search Section -->
+        <section class="search-section" id="searchSection">
+            <div class="search-container">
+                <div class="search-wrapper">
+                    <div class="search-input-group">
+                        <input 
+                            type="text" 
+                            id="searchInput" 
+                            class="search-input" 
+                            placeholder="What would you like to research?"
+                            autocomplete="off"
+                        >
+                        <button id="searchBtn" class="search-btn">
+                            <span class="btn-icon">🔍</span>
+                            <span class="btn-text">Research</span>
+                            <span class="btn-loader"></span>
+                        </button>
+                    </div>
+                    
+                    <div class="search-filters">
+                        <div class="filter-group">
+                            <label class="filter-toggle">
+                                <input type="checkbox" id="includeLocal" checked>
+                                <span class="toggle-slider"></span>
+                                <span class="toggle-label">Local Documents</span>
+                            </label>
+                            <label class="filter-toggle">
+                                <input type="checkbox" id="includeWeb" checked>
+                                <span class="toggle-slider"></span>
+                                <span class="toggle-label">Web Search</span>
+                            </label>
+                        </div>
+                        <div class="filter-select">
+                            <label for="maxResults">Results:</label>
+                            <select id="maxResults">
+                                <option value="3">3</option>
+                                <option value="5" selected>5</option>
+                                <option value="10">10</option>
+                                <option value="15">15</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Quick Actions -->
+                <div class="quick-actions">
+                    <button class="quick-btn" data-query="artificial intelligence trends">
+                        <span>🤖</span> AI Trends
+                    </button>
+                    <button class="quick-btn" data-query="climate change solutions">
+                        <span>🌍</span> Climate Change
+                    </button>
+                    <button class="quick-btn" data-query="machine learning applications">
+                        <span>🧠</span> Machine Learning
+                    </button>
+                    <button class="quick-btn" data-query="renewable energy">
+                        <span>⚡</span> Renewable Energy
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- Results Section -->
+        <section class="results-section" id="resultsSection">
+            <div class="results-header">
+                <div class="results-title">
+                    <h2>Research Results</h2>
+                    <span class="results-count" id="resultsCount"></span>
+                </div>
+                <div class="results-actions">
+                    <button id="exportBtn" class="action-btn">
+                        <span>📥</span> Export
+                    </button>
+                    <button id="clearBtn" class="action-btn">
+                        <span>🗑️</span> Clear
+                    </button>
+                </div>
+            </div>
+
+            <!-- Summary -->
+            <div class="summary-card" id="summaryBox">
+                <div class="summary-header">
+                    <span class="summary-icon">💡</span>
+                    <h3>Key Insights</h3>
+                </div>
+                <div class="summary-content" id="summaryContent"></div>
+            </div>
+
+            <!-- Results Grid -->
+            <div class="results-grid">
+                <!-- Web Results -->
+                <div class="results-column" id="webResultsColumn">
+                    <div class="column-header">
+                        <span class="column-icon">🌐</span>
+                        <h3>Web Results</h3>
+                    </div>
+                    <div class="results-list" id="webResults"></div>
+                </div>
+
+                <!-- Local Results -->
+                <div class="results-column" id="localResultsColumn">
+                    <div class="column-header">
+                        <span class="column-icon">📁</span>
+                        <h3>Local Documents</h3>
+                    </div>
+                    <div class="results-list" id="localResults"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Documents Section -->
+        <section class="documents-section" id="documentsSection">
+            <div class="section-header">
+                <div class="section-title">
+                    <span class="section-icon">📚</span>
+                    <h2>Local Documents</h2>
+                    <span class="document-count" id="documentCount"></span>
+                </div>
+                <div class="section-actions">
+                    <button id="addDocBtn" class="action-btn primary">
+                        <span>➕</span> Add Document
+                    </button>
+                    <button id="refreshBtn" class="action-btn">
+                        <span>🔄</span> Refresh
+                    </button>
+                </div>
+            </div>
+            <div class="documents-grid" id="documentsList"></div>
+        </section>
+
+        <!-- History Section -->
+        <section class="history-section" id="historySection">
+            <div class="section-header">
+                <div class="section-title">
+                    <span class="section-icon">📜</span>
+                    <h2>Research History</h2>
+                </div>
+                <div class="section-actions">
+                    <button id="clearHistoryBtn" class="action-btn">
+                        <span>🗑️</span> Clear History
+                    </button>
+                </div>
+            </div>
+            <div class="history-list" id="historyList"></div>
+        </section>
+    </main>
+
+    <!-- Add Document Modal -->
+    <div class="modal-overlay" id="addDocModal">
+        <div class="modal">
+            <div class="modal-header">
+                <h3>Add New Document</h3>
+                <button class="modal-close" data-modal="addDocModal">✕</button>
+            </div>
+            <form id="addDocForm" class="modal-body">
+                <div class="form-field">
+                    <label for="docFilename">Filename</label>
+                    <input 
+                        type="text" 
+                        id="docFilename" 
+                        placeholder="document.txt"
+                        required
+                    >
+                </div>
+                <div class="form-field">
+                    <label for="docContent">Content</label>
+                    <textarea 
+                        id="docContent" 
+                        rows="12" 
+                        placeholder="Enter your document content here..."
+                        required
+                    ></textarea>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-modal="addDocModal">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Add Document</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Document Detail Modal -->
+    <div class="modal-overlay" id="docDetailModal">
+        <div class="modal modal-large">
+            <div class="modal-header">
+                <h3 id="docDetailTitle">Document Details</h3>
+                <button class="modal-close" data-modal="docDetailModal">✕</button>
+            </div>
+            <div class="modal-body">
+                <div id="docDetailContent"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast Container -->
+    <div class="toast-container" id="toastContainer"></div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>

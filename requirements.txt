@@ -1,0 +1,30 @@
+# Deep Research Agent - Python Dependencies
+
+# Web framework
+Flask>=3.0.0
+Flask-CORS>=4.0.0
+
+# Testing framework
+pytest>=7.4.0
+pytest-cov>=4.1.0
+
+# Optional: For real web search API integration
+# Uncomment and configure as needed
+# requests>=2.31.0
+# beautifulsoup4>=4.12.0
+# python-dotenv>=1.0.0
+
+# Optional: For PDF support in file retrieval
+# Uncomment if needed
+# PyPDF2>=3.0.0
+# pdfplumber>=0.10.0
+
+# Optional: For enhanced text processing
+# Uncomment if needed
+# nltk>=3.8.0
+# spacy>=3.7.0
+
+# Development tools
+# black>=23.0.0
+# flake8>=6.0.0
+# mypy>=1.5.0
