@@ -7,6 +7,7 @@ from flask import Flask, request, jsonify, send_from_directory, send_file, make_
 from flask_cors import CORS
 import os
 from pathlib import Path
+from werkzeug.utils import secure_filename
 
 from research_agent import ResearchAgent
 from file_retrieval_tool import FileRetrievalTool
@@ -107,16 +108,41 @@ def get_document(filename):
 
 @app.route('/api/documents', methods=['POST'])
 def add_document():
-    """
-    Add a new document.
-    
-    Request body:
-    {
-        "filename": "document.txt",
-        "content": "Document content"
-    }
+    """Add a new document.
+
+    Supports two modes:
+    1. JSON body (backwards compatible):
+       {
+           "filename": "document.txt",
+           "content": "Document content"
+       }
+
+    2. Multipart form upload (recommended for UI):
+       - form-data field "file": the uploaded file
     """
     try:
+        # Prefer file upload if present
+        if 'file' in request.files:
+            upload = request.files['file']
+            if upload.filename == '':
+                return jsonify({"error": "No file selected"}), 400
+
+            filename = secure_filename(upload.filename)
+            # Read file content as text (UTF-8). For binary formats this may fail.
+            try:
+                content = upload.read().decode('utf-8')
+            except Exception:
+                return jsonify({
+                    "error": "Failed to read file as UTF-8 text. Please upload a UTF-8 encoded text file."
+                }), 400
+
+            success = agent.add_local_document(filename, content)
+
+            if success:
+                return jsonify({"message": "Document added successfully", "filename": filename})
+            return jsonify({"error": "Failed to add document"}), 500
+
+        # Fallback: JSON payload (original behavior)
         data = request.get_json()
         
         if not data or 'filename' not in data or 'content' not in data:

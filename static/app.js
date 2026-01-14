@@ -52,8 +52,7 @@ const elements = {
     addDocModal: document.getElementById('addDocModal'),
     docDetailModal: document.getElementById('docDetailModal'),
     addDocForm: document.getElementById('addDocForm'),
-    docFilename: document.getElementById('docFilename'),
-    docContent: document.getElementById('docContent'),
+    docFile: document.getElementById('docFile'),
     docDetailTitle: document.getElementById('docDetailTitle'),
     docDetailContent: document.getElementById('docDetailContent'),
     
@@ -260,20 +259,87 @@ function displaySummary(summary) {
 }
 
 function formatSummary(summary) {
-    return summary.split('\n').map(line => {
-        if (line.startsWith('•') || line.startsWith('-')) {
-            return `<p><strong>${escapeHtml(line)}</strong></p>`;
+    if (!summary || typeof summary !== 'string') return '';
+
+    const lines = summary.split('\n');
+    const sections = [];
+    let currentSection = { title: null, bullets: [], body: [] };
+
+    function pushSection() {
+        if (!currentSection.title && currentSection.body.length === 0 && currentSection.bullets.length === 0) {
+            return;
         }
-        if (line.toLowerCase().includes('key') || line.toLowerCase().includes('insight')) {
-            return `<p><strong>${escapeHtml(line)}</strong></p>`;
+        sections.push(currentSection);
+        currentSection = { title: null, bullets: [], body: [] };
+    }
+
+    for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) {
+            // Blank line: end of a logical block
+            pushSection();
+            continue;
         }
-        if (line.trim().startsWith('  -') || line.trim().startsWith('    -')) {
-            return `<p style="margin-left: 24px;">${escapeHtml(line)}</p>`;
+
+        const lower = line.toLowerCase();
+
+        // Treat markdown-style headings or explicit section labels as titles
+        if (
+            line.startsWith('# ') ||
+            line.startsWith('## ') ||
+            line.startsWith('### ') ||
+            lower.startsWith('key insights') ||
+            lower.startsWith('summary') ||
+            lower.startsWith('overview') ||
+            lower.startsWith('recommendations') ||
+            lower.startsWith('next steps')
+        ) {
+            pushSection();
+            const title = line.replace(/^#+\s*/, '');
+            currentSection.title = title;
+            continue;
         }
-        if (line.trim()) {
-            return `<p>${escapeHtml(line)}</p>`;
+
+        // Top-level bullets
+        if (line.startsWith('•') || line.startsWith('- ')) {
+            currentSection.bullets.push(line.replace(/^[-•]\s*/, ''));
+            continue;
         }
-        return '';
+
+        // Indented bullets (sub-points)
+        if (rawLine.startsWith('  -') || rawLine.startsWith('    -')) {
+            currentSection.bullets.push(line.replace(/^[-•]\s*/, ''));
+            continue;
+        }
+
+        // Fallback: treat as body text
+        currentSection.body.push(line);
+    }
+
+    pushSection();
+
+    // Render structured HTML
+    return sections.map(section => {
+        let html = '<div class="summary-section">';
+
+        if (section.title) {
+            html += `<h4 class="summary-section-title">${escapeHtml(section.title)}</h4>`;
+        }
+
+        if (section.body.length > 0) {
+            html += `<p class="summary-section-body">${escapeHtml(section.body.join(' '))}</p>`;
+        }
+
+        if (section.bullets.length > 0) {
+            html += '<ul class="summary-list">';
+            html += section.bullets
+                .map(item => `<li class="summary-list-item">${escapeHtml(item)}</li>`)
+                .join('');
+            html += '</ul>';
+        }
+
+        html += '</div>';
+        return html;
     }).join('');
 }
 
@@ -286,14 +352,23 @@ function displayWebResults(results) {
     elements.webResultsColumn.style.display = 'block';
     elements.webResults.innerHTML = results.map(result => `
         <div class="result-card">
-            <h4>${escapeHtml(result.title)}</h4>
+            <h4>
+                <a href="${escapeHtml(result.url)}" target="_blank" rel="noopener noreferrer">
+                    ${escapeHtml(result.title)}
+                </a>
+            </h4>
             <div class="result-meta">
-                <span>📰 ${escapeHtml(result.source)}</span>
-                <span>📅 ${escapeHtml(result.date)}</span>
-                ${result.author ? `<span>✍️ ${escapeHtml(result.author)}</span>` : ''}
+                <span>${escapeHtml(result.source)}</span>
+                <span>${escapeHtml(result.date)}</span>
+                ${result.author ? `<span>${escapeHtml(result.author)}</span>` : ''}
                 <span class="relevance-badge">${(result.relevance_score * 100).toFixed(0)}%</span>
             </div>
             <p class="result-summary">${escapeHtml(result.summary)}</p>
+            <p class="result-link">
+                <a href="${escapeHtml(result.url)}" target="_blank" rel="noopener noreferrer">
+                    Open source article →
+                </a>
+            </p>
         </div>
     `).join('');
 }
@@ -307,10 +382,10 @@ function displayLocalResults(results) {
     elements.localResultsColumn.style.display = 'block';
     elements.localResults.innerHTML = results.map(result => `
         <div class="result-card">
-            <h4>📄 ${escapeHtml(result.filename)}</h4>
+            <h4>${escapeHtml(result.filename)}</h4>
             <div class="result-meta">
-                <span>📊 ${result.word_count} words</span>
-                <span>📁 ${escapeHtml(result.extension)}</span>
+                <span>${result.word_count} words</span>
+                <span>${escapeHtml(result.extension)}</span>
                 <span class="relevance-badge">${(result.relevance_score * 100).toFixed(0)}%</span>
             </div>
             <p class="result-preview">${escapeHtml(result.preview)}</p>
@@ -415,20 +490,28 @@ function showDocumentDetail(doc) {
 async function handleAddDocument(e) {
     e.preventDefault();
     
-    const filename = elements.docFilename.value.trim();
-    const content = elements.docContent.value.trim();
+    const fileInput = elements.docFile;
+    const file = fileInput.files && fileInput.files[0];
     
-    if (!filename || !content) {
-        showToast('Please fill in all fields', 'warning');
+    if (!file) {
+        showToast('Please choose a file to upload', 'warning');
         return;
     }
+
+    const formData = new FormData();
+    formData.append('file', file);
     
     try {
-        await apiRequest('/documents', {
+        const response = await fetch(`${API_BASE}/documents`, {
             method: 'POST',
-            body: JSON.stringify({ filename, content })
+            body: formData
         });
-        
+
+        if (!response.ok) {
+            const error = await response.json().catch(() => ({ error: 'Failed to add document' }));
+            throw new Error(error.error || 'Failed to add document');
+        }
+
         closeModal(elements.addDocModal);
         elements.addDocForm.reset();
         await loadDocuments();
@@ -542,17 +625,9 @@ function closeModal(modal) {
 
 // Toast Notifications
 function showToast(message, type = 'info') {
-    const icons = {
-        success: '✅',
-        error: '❌',
-        warning: '⚠️',
-        info: 'ℹ️'
-    };
-    
     const toast = document.createElement('div');
     toast.className = `toast ${type}`;
     toast.innerHTML = `
-        <span class="toast-icon">${icons[type]}</span>
         <span class="toast-message">${escapeHtml(message)}</span>
     `;
     
