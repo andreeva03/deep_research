@@ -21,6 +21,11 @@
                 <button class="nav-link" data-section="documents">Documents</button>
                 <button class="nav-link" data-section="history">History</button>
             </div>
+            <div class="nav-actions">
+                <button id="themeToggle" class="action-btn theme-toggle" type="button" aria-label="Toggle light/dark mode" aria-pressed="false">
+                    Light mode
+                </button>
+            </div>
         </div>
     </nav>
 
@@ -116,11 +121,12 @@
 
             <!-- Results Grid -->
             <div class="results-grid">
-                <!-- Web Results -->
-                <div class="results-column" id="webResultsColumn">
-                    <div class="column-header">
+                <!-- Web Results (collapsed by default; click header to toggle) -->
+                <div class="results-column is-collapsible is-collapsed" id="webResultsColumn">
+                    <button class="column-header column-header-toggle" id="webResultsToggle" type="button" aria-expanded="false" aria-controls="webResults">
                         <h3>Web Results</h3>
-                    </div>
+                        <span class="column-toggle-hint" aria-hidden="true">Show</span>
+                    </button>
                     <div class="results-list" id="webResults"></div>
                 </div>
 

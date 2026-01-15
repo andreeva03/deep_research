@@ -3,22 +3,66 @@ Flask Web Server for Deep Research Agent
 Provides REST API endpoints for the research agent functionality.
 """
 
-from flask import Flask, request, jsonify, send_from_directory, send_file, make_response
+from flask import Flask, request, jsonify, send_from_directory, send_file, make_response, render_template
 from flask_cors import CORS
 import os
 from pathlib import Path
 from werkzeug.utils import secure_filename
 
-from research_agent import ResearchAgent
-from file_retrieval_tool import FileRetrievalTool
-from web_search_tool import WebSearchTool
+try:
+    # When running as a module (e.g. `python -m src.app`) or importing from tooling
+    from src.research_agent import ResearchAgent
+    from src.file_retrieval_tool import FileRetrievalTool
+    from src.web_search_tool import WebSearchTool
+except ModuleNotFoundError:
+    # When running as a script from the repo root (e.g. `python src/app.py`)
+    from research_agent import ResearchAgent
+    from file_retrieval_tool import FileRetrievalTool
+    from web_search_tool import WebSearchTool
 
 # Initialize Flask app
-app = Flask(__name__, static_folder='../static', static_url_path='/static')
+# templates live at project root: ./templates
+# static lives at project root: ./static
+app = Flask(
+    __name__,
+    template_folder=str((Path(__file__).parent.parent / 'templates').resolve()),
+    static_folder=str((Path(__file__).parent.parent / 'static').resolve()),
+    static_url_path='/static',
+)
 CORS(app)
 
 # Initialize the research agent
-agent = ResearchAgent(docs_directory="research_docs")
+# To enable LLM-powered summaries via LangChain + GLM API, set use_llm=True.
+# You can also override the default GLM model via llm_model, for example
+# llm_model="glm-4", "glm-4-flash", "glm-4-plus", or "glm-4-air".
+# Note: Requires GLM_API_KEY to be set in .env file or environment variable.
+#
+# To enable full content fetching from websites (for extracting specific data like
+# product models, prices, and specifications), set fetch_full_content=True.
+# IMPORTANT: LLM mode requires a valid `GLM_API_KEY`. If the key is missing or
+# invalid/expired, the app will fall back to heuristic summarisation.
+try:
+    agent = ResearchAgent(
+        docs_directory="research_docs",
+        use_llm=True,
+        llm_model=None,  # use default from LLMSummarizer (currently "glm-4")
+        fetch_full_content=True,  # Fetch full article content for deeper analysis
+        use_mock_web_search=False,  # Real Tavily web search
+    )
+    print("LLM summarization enabled with GLM API")
+    print("Full content fetching enabled for web search")
+except Exception as e:
+    # GLM can throw runtime auth errors (401) on first use if the token is
+    # expired/invalid. Don't crash the server; just disable LLM features.
+    print(f"Warning: LLM unavailable ({e})")
+    print("Falling back to heuristic summarization (LLM disabled)")
+    agent = ResearchAgent(
+        docs_directory="research_docs",
+        use_llm=False,
+        fetch_full_content=True,  # Still enable full content fetching
+        use_mock_web_search=False,  # Real Tavily web search
+    )
+    print("Full content fetching enabled for web search")
 
 # Base directory for the project
 BASE_DIR = Path(__file__).parent.parent
@@ -26,13 +70,8 @@ BASE_DIR = Path(__file__).parent.parent
 
 @app.route('/')
 def index():
-    """Serve the main HTML page."""
-    html_path = BASE_DIR / 'static' / 'index.html'
-    with open(html_path, 'r', encoding='utf-8') as f:
-        html_content = f.read()
-    response = make_response(html_content)
-    response.headers['Content-Type'] = 'text/html; charset=utf-8'
-    return response
+    """Serve the main app shell via Jinja2."""
+    return render_template('index.html')
 
 
 @app.route('/api/health', methods=['GET'])
@@ -81,7 +120,14 @@ def research():
         return jsonify(results)
     
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        # Avoid Windows console encoding issues (cp1252) leaking into JSON error
+        # responses. Force a UTF-8-safe string.
+        try:
+            msg = str(e)
+        except Exception:
+            msg = repr(e)
+        msg = msg.encode('utf-8', errors='backslashreplace').decode('utf-8')
+        return jsonify({"error": msg}), 500
 
 
 @app.route('/api/documents', methods=['GET'])

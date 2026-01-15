@@ -8,54 +8,45 @@ const state = {
     currentResults: null,
     isLoading: false,
     documents: [],
-    history: []
+    history: [],
+
+    // New UI state
+    view: 'landing', // 'landing' | 'workspace'
+    chat: []
 };
 
 // DOM Elements
 const elements = {
-    // Navigation
-    navLinks: document.querySelectorAll('.nav-link'),
-    
-    // Search
+    // Views
+    landingView: document.getElementById('landingView'),
+    workspaceView: document.getElementById('workspaceView'),
+
+    // Search (landing)
     searchInput: document.getElementById('searchInput'),
     searchBtn: document.getElementById('searchBtn'),
     includeLocal: document.getElementById('includeLocal'),
     includeWeb: document.getElementById('includeWeb'),
     maxResults: document.getElementById('maxResults'),
-    quickBtns: document.querySelectorAll('.quick-btn'),
-    
-    // Results
-    resultsSection: document.getElementById('resultsSection'),
-    resultsCount: document.getElementById('resultsCount'),
-    summaryBox: document.getElementById('summaryBox'),
-    summaryContent: document.getElementById('summaryContent'),
-    webResults: document.getElementById('webResults'),
-    webResultsColumn: document.getElementById('webResultsColumn'),
-    localResults: document.getElementById('localResults'),
-    localResultsColumn: document.getElementById('localResultsColumn'),
-    exportBtn: document.getElementById('exportBtn'),
-    clearBtn: document.getElementById('clearBtn'),
-    
-    // Documents
-    documentsSection: document.getElementById('documentsSection'),
-    documentCount: document.getElementById('documentCount'),
-    documentsList: document.getElementById('documentsList'),
-    addDocBtn: document.getElementById('addDocBtn'),
-    refreshBtn: document.getElementById('refreshBtn'),
-    
-    // History
-    historySection: document.getElementById('historySection'),
-    historyList: document.getElementById('historyList'),
-    clearHistoryBtn: document.getElementById('clearHistoryBtn'),
-    
-    // Modals
-    addDocModal: document.getElementById('addDocModal'),
-    docDetailModal: document.getElementById('docDetailModal'),
-    addDocForm: document.getElementById('addDocForm'),
-    docFile: document.getElementById('docFile'),
-    docDetailTitle: document.getElementById('docDetailTitle'),
-    docDetailContent: document.getElementById('docDetailContent'),
-    
+
+    // Workspace (report)
+    reportTitle: document.getElementById('reportTitle'),
+    reportMeta: document.getElementById('reportMeta'),
+    reportStatus: document.getElementById('reportStatus'),
+    reportContainer: document.getElementById('reportContainer'),
+    copyReportBtn: document.getElementById('copyReportBtn'),
+    downloadPdfBtn: document.getElementById('downloadPdfBtn'),
+    newSearchBtn: document.getElementById('newSearchBtn'),
+
+    // Sidebar filters
+    includeLocalSidebar: document.getElementById('includeLocalSidebar'),
+    includeWebSidebar: document.getElementById('includeWebSidebar'),
+    filterChips: document.getElementById('filterChips'),
+
+    // Chat (UI only)
+    chatMessages: document.getElementById('chatMessages'),
+    chatForm: document.getElementById('chatForm'),
+    chatInput: document.getElementById('chatInput'),
+
     // Toast
     toastContainer: document.getElementById('toastContainer')
 };
@@ -66,70 +57,145 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 function initializeApp() {
+    initializeTheme();
     setupEventListeners();
-    loadInitialData();
+
+    // Old UI sections (Documents/History) are no longer rendered in the Jinja template.
+    // Keeping the API calls disabled prevents errors.
+    // loadInitialData();
+
+    syncSidebarFiltersFromLanding();
+    updateFilterChips();
+}
+
+function initializeTheme() {
+    const storageKey = 'deep_research_theme';
+
+    function applyTheme(theme) {
+        const html = document.documentElement;
+        if (theme === 'light') {
+            html.setAttribute('data-theme', 'light');
+        } else {
+            html.removeAttribute('data-theme');
+        }
+
+        const toggle = document.getElementById('themeToggle');
+        if (toggle) {
+            const isLight = theme === 'light';
+            toggle.setAttribute('aria-pressed', String(isLight));
+            toggle.textContent = isLight ? 'Dark mode' : 'Light mode';
+        }
+    }
+
+    // Load saved preference, else fall back to OS preference.
+    let theme = null;
+    try {
+        theme = localStorage.getItem(storageKey);
+    } catch (e) {
+        // ignore
+    }
+
+    if (!theme) {
+        const prefersLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+        theme = prefersLight ? 'light' : 'dark';
+    }
+
+    applyTheme(theme);
 }
 
 // Event Listeners
 function setupEventListeners() {
-    // Navigation
-    elements.navLinks.forEach(link => {
-        link.addEventListener('click', handleNavigation);
-    });
-    
-    // Search
-    elements.searchBtn.addEventListener('click', performSearch);
-    elements.searchInput.addEventListener('keypress', (e) => {
-        if (e.key === 'Enter') performSearch();
-    });
-    elements.searchInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') {
-            elements.searchInput.value = '';
-            elements.searchInput.blur();
-        }
-    });
-    
-    // Quick Actions
-    elements.quickBtns.forEach(btn => {
-        btn.addEventListener('click', () => {
-            const query = btn.dataset.query;
-            elements.searchInput.value = query;
-            performSearch();
-        });
-    });
-    
-    // Results Actions
-    elements.exportBtn.addEventListener('click', exportResults);
-    elements.clearBtn.addEventListener('click', clearResults);
-    
-    // Documents
-    elements.addDocBtn.addEventListener('click', () => openModal(elements.addDocModal));
-    elements.refreshBtn.addEventListener('click', refreshDocuments);
-    
-    // History
-    elements.clearHistoryBtn.addEventListener('click', clearHistory);
-    
-    // Modals
-    document.querySelectorAll('.modal-close, .btn-secondary').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            const modalId = e.target.dataset.modal;
-            if (modalId) {
-                closeModal(document.getElementById(modalId));
+    // Theme toggle (navbar)
+    const themeToggle = document.getElementById('themeToggle');
+    if (themeToggle) {
+        themeToggle.addEventListener('click', () => {
+            const storageKey = 'deep_research_theme';
+            const html = document.documentElement;
+            const isLight = html.getAttribute('data-theme') === 'light';
+            const next = isLight ? 'dark' : 'light';
+
+            if (next === 'light') {
+                html.setAttribute('data-theme', 'light');
+            } else {
+                html.removeAttribute('data-theme');
+            }
+
+            themeToggle.setAttribute('aria-pressed', String(next === 'light'));
+            themeToggle.textContent = next === 'light' ? 'Dark mode' : 'Light mode';
+
+            try {
+                localStorage.setItem(storageKey, next);
+            } catch (e) {
+                // ignore
             }
         });
-    });
-    
-    document.querySelectorAll('.modal-overlay').forEach(overlay => {
-        overlay.addEventListener('click', (e) => {
-            if (e.target === overlay) {
-                closeModal(overlay);
+    }
+
+    // Search (landing)
+    if (elements.searchBtn) {
+        elements.searchBtn.addEventListener('click', performSearch);
+    }
+    if (elements.searchInput) {
+        elements.searchInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') performSearch();
+        });
+        elements.searchInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                elements.searchInput.value = '';
+                elements.searchInput.blur();
             }
         });
-    });
-    
-    // Add Document Form
-    elements.addDocForm.addEventListener('submit', handleAddDocument);
-    
+    }
+
+    // Keep sidebar toggles in sync with landing toggles
+    if (elements.includeLocal) {
+        elements.includeLocal.addEventListener('change', () => {
+            syncSidebarFiltersFromLanding();
+            updateFilterChips();
+        });
+    }
+    if (elements.includeWeb) {
+        elements.includeWeb.addEventListener('change', () => {
+            syncSidebarFiltersFromLanding();
+            updateFilterChips();
+        });
+    }
+
+    if (elements.includeLocalSidebar) {
+        elements.includeLocalSidebar.addEventListener('change', () => {
+            syncLandingFiltersFromSidebar();
+            updateFilterChips();
+        });
+    }
+    if (elements.includeWebSidebar) {
+        elements.includeWebSidebar.addEventListener('change', () => {
+            syncLandingFiltersFromSidebar();
+            updateFilterChips();
+        });
+    }
+
+    // Workspace actions
+    if (elements.newSearchBtn) {
+        elements.newSearchBtn.addEventListener('click', () => {
+            switchView('landing');
+            if (elements.searchInput) {
+                elements.searchInput.focus();
+            }
+        });
+    }
+
+    if (elements.copyReportBtn) {
+        elements.copyReportBtn.addEventListener('click', copyReportToClipboard);
+    }
+    if (elements.downloadPdfBtn) {
+        elements.downloadPdfBtn.addEventListener('click', downloadReportPdf);
+    }
+
+    // Chat (UI only)
+    if (elements.chatForm) {
+        elements.chatForm.addEventListener('submit', handleChatSubmit);
+    }
+
     // Keyboard Navigation
     document.addEventListener('keydown', handleGlobalKeydown);
 }
@@ -143,17 +209,21 @@ function handleGlobalKeydown(e) {
     }
 }
 
-function handleNavigation(e) {
-    const section = e.target.dataset.section;
-    
-    // Update active state
-    elements.navLinks.forEach(link => link.classList.remove('active'));
-    e.target.classList.add('active');
-    
-    // Scroll to section
-    const sectionElement = document.getElementById(`${section}Section`);
-    if (sectionElement) {
-        sectionElement.scrollIntoView({ behavior: 'smooth' });
+function switchView(view) {
+    state.view = view;
+
+    if (view === 'workspace') {
+        if (elements.landingView) elements.landingView.classList.add('hidden');
+        if (elements.workspaceView) {
+            elements.workspaceView.classList.add('active');
+            elements.workspaceView.setAttribute('aria-hidden', 'false');
+        }
+    } else {
+        if (elements.landingView) elements.landingView.classList.remove('hidden');
+        if (elements.workspaceView) {
+            elements.workspaceView.classList.remove('active');
+            elements.workspaceView.setAttribute('aria-hidden', 'true');
+        }
     }
 }
 
@@ -190,72 +260,119 @@ async function loadInitialData() {
 
 // Search Functions
 async function performSearch() {
-    const query = elements.searchInput.value.trim();
-    
+    const query = elements.searchInput?.value?.trim();
+
     if (!query) {
         showToast('Please enter a search query', 'warning');
-        elements.searchInput.focus();
+        elements.searchInput?.focus();
         return;
     }
-    
+
     if (state.isLoading) return;
-    
+
+    // Transition immediately for a professional “workspace” feel
+    switchView('workspace');
+    setReportStatus(`Researching: ${query}`);
+    renderReportLoading();
+
     setLoading(true);
-    
+
     try {
+        const max = parseInt(elements.maxResults?.value || '5');
+        const includeLocal = Boolean(elements.includeLocal?.checked);
+        const includeWeb = Boolean(elements.includeWeb?.checked);
+
         const results = await apiRequest('/research', {
             method: 'POST',
             body: JSON.stringify({
                 query,
-                max_web_results: parseInt(elements.maxResults.value),
-                max_file_results: parseInt(elements.maxResults.value),
-                include_local: elements.includeLocal.checked,
-                include_web: elements.includeWeb.checked
+                max_web_results: max,
+                max_file_results: max,
+                include_local: includeLocal,
+                include_web: includeWeb
             })
         });
-        
+
         state.currentResults = results;
-        displayResults(results);
-        await loadHistory();
-        
+        hydrateReportFromResults(results);
         showToast('Research completed successfully', 'success');
     } catch (error) {
+        setReportStatus(`Error: ${error.message}`);
         showToast(error.message, 'error');
     } finally {
         setLoading(false);
+        clearReportStatusAfterDelay();
     }
 }
 
-function displayResults(results) {
-    elements.resultsSection.classList.add('active');
-    
-    // Update results count
-    const totalResults = (results.web_results?.length || 0) + (results.local_results?.length || 0);
-    elements.resultsCount.textContent = `${totalResults} results`;
-    
-    // Display summary
-    displaySummary(results.summary);
-    
-    // Display web results
-    displayWebResults(results.web_results || []);
-    
-    // Display local results
-    displayLocalResults(results.local_results || []);
-    
-    // Scroll to results
-    setTimeout(() => {
-        elements.resultsSection.scrollIntoView({ behavior: 'smooth' });
-    }, 100);
+function hydrateReportFromResults(results) {
+    const query = results?.query || '—';
+    const ts = results?.timestamp ? new Date(results.timestamp) : null;
+
+    if (elements.reportTitle) {
+        elements.reportTitle.textContent = query;
+    }
+
+    if (elements.reportMeta) {
+        const parts = [];
+        if (ts && !isNaN(ts.getTime())) parts.push(ts.toLocaleString());
+        const webCount = results?.web_results?.length || 0;
+        const localCount = results?.local_results?.length || 0;
+        parts.push(`${webCount + localCount} sources`);
+        parts.push(`${localCount} local / ${webCount} web`);
+        elements.reportMeta.textContent = parts.join(' • ');
+    }
+
+    // Compose a richer markdown report from existing fields (no backend changes)
+    const md = buildReportMarkdown(results);
+    renderReportMarkdown(md);
 }
 
-function displaySummary(summary) {
-    if (!summary) {
-        elements.summaryBox.style.display = 'none';
-        return;
+function buildReportMarkdown(results) {
+    const query = results?.query || '';
+    const summary = (results?.summary || '').trim();
+    const web = results?.web_results || [];
+    const local = results?.local_results || [];
+
+    const lines = [];
+
+    if (query) {
+        lines.push(`# ${query}`);
+        lines.push('');
     }
-    
-    elements.summaryBox.style.display = 'block';
-    elements.summaryContent.innerHTML = formatSummary(summary);
+
+    if (summary) {
+        // Your backend summary is already structured; treat it as markdown-ish.
+        lines.push(summary);
+        lines.push('');
+    }
+
+    if (web.length) {
+        lines.push('## Web sources');
+        for (const r of web) {
+            const title = r.title || r.url || 'Source';
+            const url = r.url || '';
+            const source = r.source ? ` — ${r.source}` : '';
+            lines.push(`- [${title}](${url})${source}`);
+        }
+        lines.push('');
+    }
+
+    if (local.length) {
+        lines.push('## Local documents');
+        for (const r of local) {
+            const fn = r.filename || 'Document';
+            const score = typeof r.relevance_score === 'number' ? ` (${Math.round(r.relevance_score * 100)}%)` : '';
+            lines.push(`- ${fn}${score}`);
+        }
+        lines.push('');
+    }
+
+    if (!summary && !web.length && !local.length) {
+        lines.push('No results found.');
+    }
+
+    return lines.join('\n');
 }
 
 function formatSummary(summary) {
@@ -344,75 +461,36 @@ function formatSummary(summary) {
 }
 
 function displayWebResults(results) {
-    if (results.length === 0) {
-        elements.webResultsColumn.style.display = 'none';
-        return;
-    }
-    
-    elements.webResultsColumn.style.display = 'block';
-    elements.webResults.innerHTML = results.map(result => `
-        <div class="result-card">
-            <h4>
-                <a href="${escapeHtml(result.url)}" target="_blank" rel="noopener noreferrer">
-                    ${escapeHtml(result.title)}
-                </a>
-            </h4>
-            <div class="result-meta">
-                <span>${escapeHtml(result.source)}</span>
-                <span>${escapeHtml(result.date)}</span>
-                ${result.author ? `<span>${escapeHtml(result.author)}</span>` : ''}
-                <span class="relevance-badge">${(result.relevance_score * 100).toFixed(0)}%</span>
-            </div>
-            <p class="result-summary">${escapeHtml(result.summary)}</p>
-            <p class="result-link">
-                <a href="${escapeHtml(result.url)}" target="_blank" rel="noopener noreferrer">
-                    Open source article →
-                </a>
-            </p>
-        </div>
-    `).join('');
+    // Legacy UI no longer used in the Jinja split-pane view.
+    return;
 }
 
 function displayLocalResults(results) {
-    if (results.length === 0) {
-        elements.localResultsColumn.style.display = 'none';
-        return;
-    }
-    
-    elements.localResultsColumn.style.display = 'block';
-    elements.localResults.innerHTML = results.map(result => `
-        <div class="result-card">
-            <h4>${escapeHtml(result.filename)}</h4>
-            <div class="result-meta">
-                <span>${result.word_count} words</span>
-                <span>${escapeHtml(result.extension)}</span>
-                <span class="relevance-badge">${(result.relevance_score * 100).toFixed(0)}%</span>
-            </div>
-            <p class="result-preview">${escapeHtml(result.preview)}</p>
-        </div>
-    `).join('');
+    // Legacy UI no longer used in the Jinja split-pane view.
+    return;
 }
 
 function setLoading(loading) {
     state.isLoading = loading;
-    elements.searchBtn.disabled = loading;
-    
-    if (loading) {
-        elements.searchBtn.classList.add('loading');
-    } else {
-        elements.searchBtn.classList.remove('loading');
+    if (elements.searchBtn) {
+        elements.searchBtn.disabled = loading;
+        if (loading) {
+            elements.searchBtn.classList.add('loading');
+        } else {
+            elements.searchBtn.classList.remove('loading');
+        }
     }
 }
 
 // Documents Functions
+// (Legacy UI removed from the new split-pane view; keep functions for later reuse.)
 async function loadDocuments() {
     try {
         const data = await apiRequest('/documents');
         state.documents = data.documents || [];
-        displayDocuments(state.documents);
+        // displayDocuments(state.documents);
     } catch (error) {
         console.error('Failed to load documents:', error);
-        showToast('Failed to load documents', 'error');
     }
 }
 
@@ -598,9 +676,10 @@ function exportResults() {
 }
 
 function clearResults() {
+    // Legacy UI no longer used.
     state.currentResults = null;
-    elements.resultsSection.classList.remove('active');
-    elements.searchInput.value = '';
+    if (elements.searchInput) elements.searchInput.value = '';
+    renderReportMarkdown('');
     showToast('Results cleared', 'info');
 }
 
@@ -701,6 +780,151 @@ style.textContent = `
     }
 `;
 document.head.appendChild(style);
+
+// --- New UI helpers (split pane) ---
+function syncSidebarFiltersFromLanding() {
+    if (elements.includeLocalSidebar && elements.includeLocal) {
+        elements.includeLocalSidebar.checked = Boolean(elements.includeLocal.checked);
+    }
+    if (elements.includeWebSidebar && elements.includeWeb) {
+        elements.includeWebSidebar.checked = Boolean(elements.includeWeb.checked);
+    }
+}
+
+function syncLandingFiltersFromSidebar() {
+    if (elements.includeLocalSidebar && elements.includeLocal) {
+        elements.includeLocal.checked = Boolean(elements.includeLocalSidebar.checked);
+    }
+    if (elements.includeWebSidebar && elements.includeWeb) {
+        elements.includeWeb.checked = Boolean(elements.includeWebSidebar.checked);
+    }
+}
+
+function updateFilterChips() {
+    if (!elements.filterChips) return;
+
+    const chips = [];
+    const localOn = Boolean(elements.includeLocal?.checked);
+    const webOn = Boolean(elements.includeWeb?.checked);
+
+    chips.push({ label: localOn ? 'Local: ON' : 'Local: OFF', on: localOn });
+    chips.push({ label: webOn ? 'Web: ON' : 'Web: OFF', on: webOn });
+
+    elements.filterChips.innerHTML = chips
+        .map(c => `<span class="filter-chip ${c.on ? 'on' : 'off'}">${escapeHtml(c.label)}</span>`)
+        .join('');
+}
+
+function setReportStatus(text) {
+    if (!elements.reportStatus) return;
+    elements.reportStatus.textContent = text;
+    elements.reportStatus.classList.remove('hidden');
+}
+
+function clearReportStatusAfterDelay() {
+    if (!elements.reportStatus) return;
+    setTimeout(() => {
+        elements.reportStatus.classList.add('hidden');
+    }, 1200);
+}
+
+function renderReportLoading() {
+    if (!elements.reportContainer) return;
+    elements.reportContainer.innerHTML = `
+        <div class="report-loading">
+            <div class="report-loading-line"></div>
+            <div class="report-loading-line"></div>
+            <div class="report-loading-line"></div>
+            <div class="report-loading-line short"></div>
+        </div>
+    `;
+}
+
+function renderReportMarkdown(markdown) {
+    const md = markdown || '';
+
+    if (!elements.reportContainer) return;
+
+    if (!md.trim()) {
+        elements.reportContainer.innerHTML = `
+            <div class="report-empty">
+                <h3>Run a search to generate a report</h3>
+                <p>Your report will appear here in a formatted, readable layout.</p>
+            </div>
+        `;
+        return;
+    }
+
+    const markedGlobal = window.marked;
+    if (markedGlobal && typeof markedGlobal.parse === 'function') {
+        elements.reportContainer.innerHTML = markedGlobal.parse(md);
+    } else {
+        // Fallback: render as plain text
+        elements.reportContainer.innerHTML = `<pre>${escapeHtml(md)}</pre>`;
+    }
+}
+
+async function copyReportToClipboard() {
+    const md = buildReportMarkdown(state.currentResults);
+    if (!md.trim()) {
+        showToast('Nothing to copy', 'warning');
+        return;
+    }
+
+    try {
+        await navigator.clipboard.writeText(md);
+        showToast('Report copied', 'success');
+    } catch (e) {
+        showToast('Copy failed (browser permission)', 'error');
+    }
+}
+
+function downloadReportPdf() {
+    if (!elements.reportContainer) return;
+
+    const html2pdfGlobal = window.html2pdf;
+    if (!html2pdfGlobal) {
+        showToast('PDF library failed to load', 'error');
+        return;
+    }
+
+    const filename = `research_report_${Date.now()}.pdf`;
+
+    html2pdfGlobal()
+        .set({
+            margin: 10,
+            filename,
+            image: { type: 'jpeg', quality: 0.95 },
+            html2canvas: { scale: 2, useCORS: true },
+            jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+        })
+        .from(elements.reportContainer)
+        .save();
+}
+
+function addChatMessage(role, text) {
+    if (!elements.chatMessages) return;
+
+    const msg = document.createElement('div');
+    msg.className = `chat-bubble ${role}`;
+    msg.textContent = text;
+    elements.chatMessages.appendChild(msg);
+
+    elements.chatMessages.scrollTop = elements.chatMessages.scrollHeight;
+}
+
+function handleChatSubmit(e) {
+    e.preventDefault();
+
+    const text = elements.chatInput?.value?.trim();
+    if (!text) return;
+
+    addChatMessage('user', text);
+    elements.chatInput.value = '';
+
+    // UI-only response for now (per your instruction to keep backend logic unchanged)
+    addChatMessage('assistant', 'Chat backend is not enabled yet in this version. Use “New Search” or refine your query to update the report.');
+}
 
 // Expose functions globally for inline event handlers
 window.viewDocument = viewDocument;

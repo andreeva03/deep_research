@@ -201,13 +201,11 @@ class TestWebSearchToolEdgeCases:
             assert all("relevance_score" in result for result in results)
     
     def test_real_search_not_implemented(self):
-        """Test that real search raises NotImplementedError."""
+        """Test that real search returns a list (Tavily integration enabled)."""
         tool = WebSearchTool(use_mock_data=False)
-        
-        with pytest.raises(NotImplementedError) as exc_info:
-            tool.search_web("test query")
-        
-        assert "Real search API integration not implemented" in str(exc_info.value)
+
+        results = tool.search_web("test query", max_results=3)
+        assert isinstance(results, list)
     
     def test_mock_database_topics(self):
         """Test that mock database contains expected topics."""

@@ -1,0 +1,153 @@
+{% extends "layout.html" %}
+
+{% block title %}Deep Research Agent{% endblock %}
+
+{% block body %}
+  <!-- Navigation -->
+  <nav class="navbar">
+    <div class="nav-container">
+      <div class="nav-brand">
+        <span class="logo-text">Deep Research Agent</span>
+      </div>
+
+      <div class="nav-actions">
+        <button id="themeToggle" class="action-btn theme-toggle" type="button" aria-label="Toggle light/dark mode" aria-pressed="false">
+          Light mode
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <main class="main-content">
+    <!-- Landing View -->
+    <section id="landingView" class="landing-view">
+      <section class="hero">
+        <div class="hero-content">
+          <h1 class="hero-title">Research Smarter, Not Harder</h1>
+          <p class="hero-subtitle">AI-powered research combining local documents and web search for comprehensive insights</p>
+        </div>
+        <div class="hero-visual">
+          <div class="floating-card card-1">Docs</div>
+          <div class="floating-card card-2">Web</div>
+          <div class="floating-card card-3">AI</div>
+        </div>
+      </section>
+
+      <section class="search-section" id="searchSection">
+        <div class="search-container">
+          <div class="search-wrapper">
+            <div class="search-input-group">
+              <input
+                type="text"
+                id="searchInput"
+                class="search-input"
+                placeholder="What would you like to research?"
+                autocomplete="off"
+              />
+              <button id="searchBtn" class="search-btn" type="button">
+                <span class="btn-text">Search</span>
+                <span class="btn-loader"></span>
+              </button>
+            </div>
+
+            <div class="search-filters">
+              <div class="filter-group">
+                <label class="filter-toggle">
+                  <input type="checkbox" id="includeLocal" checked />
+                  <span class="toggle-slider"></span>
+                  <span class="toggle-label">Local Documents</span>
+                </label>
+                <label class="filter-toggle">
+                  <input type="checkbox" id="includeWeb" checked />
+                  <span class="toggle-slider"></span>
+                  <span class="toggle-label">Web Search</span>
+                </label>
+              </div>
+
+              <div class="filter-select">
+                <label for="maxResults">Results:</label>
+                <select id="maxResults">
+                  <option value="3">3</option>
+                  <option value="5" selected>5</option>
+                  <option value="10">10</option>
+                  <option value="15">15</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="quick-actions"></div>
+        </div>
+      </section>
+    </section>
+
+    <!-- Workspace View (Split Pane) -->
+    <section id="workspaceView" class="workspace-view" aria-hidden="true">
+      <div class="workspace-shell">
+        <!-- Left: Report -->
+        <section class="workspace-pane workspace-pane-report" aria-label="Research Report">
+          <header class="workspace-header">
+            <div class="workspace-header-title">
+              <div class="workspace-kicker">Research Report</div>
+              <h2 id="reportTitle" class="workspace-title">—</h2>
+              <div id="reportMeta" class="workspace-meta"></div>
+            </div>
+            <div class="workspace-header-actions">
+              <button id="copyReportBtn" class="action-btn" type="button">Copy</button>
+              <button id="downloadPdfBtn" class="action-btn" type="button">Download PDF</button>
+              <button id="newSearchBtn" class="action-btn primary" type="button">New Search</button>
+            </div>
+          </header>
+
+          <div class="workspace-content">
+            <div id="reportStatus" class="report-status hidden"></div>
+            <article id="reportContainer" class="report-prose">
+              <div class="report-empty">
+                <h3>Run a search to generate a report</h3>
+                <p>Your report will appear here in a formatted, readable layout.</p>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- Right: Chat Sidebar -->
+        <aside class="workspace-pane workspace-pane-chat" aria-label="Chat Sidebar">
+          <header class="sidebar-header">
+            <div class="sidebar-title">Chat</div>
+            <div class="sidebar-subtitle">UI-only (no backend chat yet)</div>
+          </header>
+
+          <div class="sidebar-filters">
+            <div class="sidebar-section-title">Active filters</div>
+            <div class="filter-chips" id="filterChips"></div>
+
+            <div class="sidebar-section-title">Search sources</div>
+            <div class="sidebar-toggles">
+              <label class="filter-toggle">
+                <input type="checkbox" id="includeLocalSidebar" checked />
+                <span class="toggle-slider"></span>
+                <span class="toggle-label">Local Documents</span>
+              </label>
+              <label class="filter-toggle">
+                <input type="checkbox" id="includeWebSidebar" checked />
+                <span class="toggle-slider"></span>
+                <span class="toggle-label">Web Search</span>
+              </label>
+            </div>
+          </div>
+
+          <div id="chatMessages" class="chat-messages">
+            <div class="chat-system">Ask follow-ups here. In this version, messages are stored locally and won’t call the backend.</div>
+          </div>
+
+          <form id="chatForm" class="chat-input" autocomplete="off">
+            <input id="chatInput" type="text" placeholder="Ask a follow-up…" />
+            <button id="chatSendBtn" class="action-btn primary" type="submit">Send</button>
+          </form>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast-container" id="toastContainer"></div>
+{% endblock %}

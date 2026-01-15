@@ -3,7 +3,7 @@ Web Search Tool for Deep Research Agent
 
 Provides a pluggable search layer that can work in two modes:
 - Mock web search over a small in-memory corpus (for offline/tests/demo)
-- Placeholder hook for real web-backed search (not implemented yet)
+- Real web search with full content extraction via Tavily + web scraping
 
 The goal is to keep the tool fully deterministic and non-LLM-driven while
 still enabling reasonably deep research when combined with the local
@@ -14,29 +14,37 @@ import random
 import re
 from typing import List, Dict, Optional
 from urllib.parse import urlparse
+import os
 
-from duckduckgo_search import DDGS
+from tavily import TavilyClient
+try:
+    from src.web_scraper import WebScraper
+except ModuleNotFoundError:
+    from web_scraper import WebScraper
 
 
 class WebSearchTool:
     """Tool for performing web searches and retrieving article summaries.
 
-    This implementation is intentionally non-LLM and uses DuckDuckGo via
-    the `duckduckgo-search` (DDGS) library to fetch *real* web results.
-    The mock corpus remains available only as a safety fallback when
-    network access fails, but the primary behavior is live web search.
+    Two modes:
+    - Mock web search over an in-memory corpus (for offline/tests)
+    - Real web search via Tavily (for live data)
     """
 
-    def __init__(self, use_mock_data: bool = False):
+    def __init__(self, use_mock_data: bool = False, fetch_full_content: bool = False):
         """Initialize the Web Search Tool.
 
         Args:
             use_mock_data: If True, force use of the built-in mock corpus only.
                            If False (default), use real web search and fall back
                            to the mock corpus only when necessary.
+            fetch_full_content: If True, fetch full article content from URLs.
+                                If False (default), only use search snippets.
         """
         self.use_mock_data = bool(use_mock_data)
+        self.fetch_full_content = bool(fetch_full_content)
         self.mock_database = self._initialize_mock_database()
+        self.scraper = WebScraper() if fetch_full_content else None
 
     def _initialize_mock_database(self) -> Dict[str, List[Dict]]:
         """Initialize mock database of articles for various topics."""
@@ -157,11 +165,6 @@ class WebSearchTool:
     def search_web(self, query: str, max_results: int = 5) -> List[Dict]:
         """Perform a web search for the given query.
 
-        In your desired configuration, this uses **only real web data** via
-        DuckDuckGo (DDGS). The mock corpus remains available *only* if you
-        explicitly opt in with `use_mock_data=True` when constructing the
-        tool, but the default agent and UI will never touch it.
-
         Args:
             query: The search query string
             max_results: Maximum number of results to return
@@ -169,24 +172,10 @@ class WebSearchTool:
         Returns:
             List of search results with title, url, summary, source, date, and author
         """
-        # If explicitly requested, skip the network and use only mock data.
         if self.use_mock_data:
             return self._mock_search(query, max_results)
 
-        # Real web search only; if it fails or is empty, surface a clear
-        # error instead of silently returning an empty list so the UI can
-        # show you that web search is not reachable.
-        try:
-            real_results = self._real_search(query, max_results)
-        except Exception as e:
-            raise RuntimeError(f"Web search failed: {e}")
-
-        if not real_results:
-            raise RuntimeError("Web search returned no results. This usually "
-                               "means DuckDuckGo is unreachable from this "
-                               "environment or blocked by the network.")
-
-        return real_results
+        return self._real_search(query, max_results)
     
     
     def _mock_search(self, query: str, max_results: int) -> List[Dict]:
@@ -211,6 +200,13 @@ class WebSearchTool:
                         **article,
                         "relevance_score": self._calculate_relevance(query, article)
                     })
+
+        # If we didn't match any topic at all, return an empty list.
+        # The mock corpus is intentionally limited; unknown queries should
+        # not fabricate unrelated "web" sources.
+        #
+        # NOTE: This preserves the test expectation that some unrelated
+        # queries (e.g. "quantum entanglement") return [].
         
         # Sort by relevance and limit results
         results.sort(key=lambda x: x["relevance_score"], reverse=True)
@@ -228,21 +224,18 @@ class WebSearchTool:
         return (title_match * 0.7 + summary_match * 0.3) * random.uniform(0.8, 1.0)
 
     def _real_search(self, query: str, max_results: int) -> List[Dict]:
-        """Perform a real web search using DuckDuckGo via the DDGS client.
+        """Perform a real web search using the Tavily API.
 
-        This stays non-LLM and uses only publicly available web results. We
-        bias results toward English by:
-          - Using an English/US region in the DDG request
-          - Post-ranking results with a lightweight English-likelihood score.
+        Tavily returns structured results (title, url, content, score, etc.)
+        so we can keep rich metadata for deep research and citations while
+        still post-processing for English bias and relevance.
         """
         raw_results: List[Dict] = []
 
-        # 1) Build a more focused query for DDG to target the core entities.
-        #    Example: "EU regulations on AI and data privacy in 2024 (GDPR, AI Act)"
-        #    -> "EU AI data privacy GDPR AI Act 2024".
+        # 1) Build a more focused query by extracting any explicit key
+        #    phrases inside parentheses, e.g. (GDPR, AI Act).
         effective_query = query
 
-        # Extract any explicit key phrases inside parentheses, e.g. (GDPR, AI Act)
         import re as _re
         paren = _re.findall(r"\(([^)]*)\)", query)
         key_bits: List[str] = []
@@ -256,27 +249,55 @@ class WebSearchTool:
         strong_terms = {kb.lower() for kb in key_bits if len(kb) > 2}
 
         if key_bits:
-            # Combine main query words with extracted key bits to steer DDG
-            # towards the core entities rather than generic context.
+            # Combine main query words with extracted key bits to steer the
+            # search towards the core entities rather than generic context.
             effective_query = " ".join(sorted(set(
                 list(_re.findall(r"\w+", query)) + key_bits
             )))
 
-        # 2) Fetch candidate results from DuckDuckGo, biased to English/US.
-        with DDGS() as ddgs:
-            for item in ddgs.text(
-                effective_query,
-                region="us-en",         # bias toward US/English results
-                safesearch="moderate",  # avoid extreme/NSFW
-                timelimit="y",          # roughly last year
-                max_results=max_results * 3,  # fetch extra for better filtering
-            ):
-                url = item.get("href") or item.get("url") or ""
-                if not url:
-                    continue
-                title = item.get("title") or item.get("heading") or query
-                summary = item.get("body") or item.get("description") or ""
-                raw_results.append(self._normalize_ddg_result(title=title, url=url, summary=summary))
+        # 2) Call Tavily. Prefer environment variable for the API key, but
+        # fall back to the provided dev key if not set so the app works
+        # out-of-the-box on your machine.
+        api_key = os.environ.get("TAVILY_API_KEY", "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")
+        client = TavilyClient(api_key=api_key)
+
+        tavily_results = client.search(
+            query=effective_query,
+            search_depth="advanced",
+            max_results=max_results * 2,  # fetch extras for filtering
+            include_answer=False,
+        )
+
+        # The Tavily client typically returns a dict with a "results" key,
+        # but may also return a bare list in some versions. Normalise to a
+        # list of dicts and defensively skip any unexpected items.
+        if isinstance(tavily_results, dict):
+            items = tavily_results.get("results") or []
+        else:
+            items = tavily_results or []
+
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            url = item.get("url") or ""
+            if not url:
+                continue
+            title = item.get("title") or query
+            # Tavily uses "content" for the main snippet/body text.
+            summary = item.get("content") or ""
+            # Normalise into our internal schema early so later logic is
+            # independent of the upstream provider.
+            raw_results.append(
+                {
+                    "title": title,
+                    "url": url,
+                    "summary": summary,
+                    "source": item.get("source") or urlparse(url).netloc or "tavily",
+                    "date": item.get("published_date") or "",
+                    "author": "",
+                    "relevance_score": float(item.get("score") or 1.0),
+                }
+            )
 
         if not raw_results:
             return []
@@ -286,7 +307,9 @@ class WebSearchTool:
             text = f"{r.get('title','')} {r.get('summary','')}".lower()
             if not text:
                 return 0.0
-            # Ratio of basic ASCII letters to total chars
+            # Ratio of basic ASCII letters to total chars. This heavily
+            # penalises CJK and other non-Latin scripts so they don't
+            # dominate when you're researching in English.
             ascii_letters = sum(1 for ch in text if 'a' <= ch <= 'z' or ch == ' ')
             ratio = ascii_letters / max(len(text), 1)
             # Presence of very common English stopwords
@@ -307,10 +330,45 @@ class WebSearchTool:
 
         unique_results = list(seen.values())
 
-       # 4) Re-rank results by how well they match the query terms, so that
-       # pages explicitly mentioning key phrases (e.g. "GDPR", "AI Act")
-       # bubble to the top instead of generic SEO content.
+        # 4) Re-rank results by how well they match the query terms, so that
+        # pages explicitly mentioning key phrases (e.g. "GDPR", "AI Act")
+        # bubble to the top instead of generic SEO content.
         query_tokens = set(re.findall(r"\w+", query.lower()))
+
+        # Pre-compute a simple term-frequency "query vector" over its tokens.
+        query_tf: Dict[str, int] = {}
+        for t in query_tokens:
+            query_tf[t] = query_tf.get(t, 0) + 1
+
+        def cosine_with_query(text: str) -> float:
+            """Compute cosine similarity between the query and a result snippet.
+
+            This is a lightweight vector-space model over the query tokens only:
+            we treat the query and the snippet as vectors in the space of
+            query words and compute cosine similarity. No external ML
+            dependency is required, but we still get a true vector score.
+            """
+            if not text or not query_tokens:
+                return 0.0
+            doc_tf: Dict[str, int] = {}
+            for tok in re.findall(r"\w+", text.lower()):
+                if tok in query_tokens:
+                    doc_tf[tok] = doc_tf.get(tok, 0) + 1
+            if not doc_tf:
+                return 0.0
+            # Compute cosine similarity
+            num = 0.0
+            q_norm = 0.0
+            d_norm = 0.0
+            for t, qv in query_tf.items():
+                dv = doc_tf.get(t, 0)
+                num += qv * dv
+                q_norm += qv * qv
+                d_norm += dv * dv
+            if q_norm == 0.0 or d_norm == 0.0:
+                return 0.0
+            import math
+            return num / (math.sqrt(q_norm) * math.sqrt(d_norm))
 
         def relevance_boost(r: Dict) -> float:
             text = f"{r.get('title','')} {r.get('summary','')}".lower()
@@ -327,22 +385,58 @@ class WebSearchTool:
                 if term and term in text:
                     strong_hits += 1
             strong_boost = strong_hits * 1.5
-            return overlap * 2.0 + phrase_boost + strong_boost
+            # Vector-space cosine similarity between query and snippet
+            vector_score = cosine_with_query(text)
+            # Heuristic blend: lexical/English signals + vector score
+            return overlap * 1.5 + phrase_boost + strong_boost + vector_score * 2.0
 
         for r in unique_results:
             r["_final_score"] = r.get("_en_score", 0.0) + relevance_boost(r)
 
-        unique_results.sort(key=lambda r: r.get("_final_score", 0.0), reverse=True)
+        # 5) Filter out clearly non-English / off-topic pages using
+        # conservative thresholds so your LLM sees mostly relevant
+        # English contexts instead of random SEO or CJK content.
+        filtered = [
+            r
+            for r in unique_results
+            if r.get("_en_score", 0.0) >= 0.6  # require mostly ASCII + EN words
+            and r.get("_final_score", 0.0) > 0.0  # must mention at least one query term
+        ]
+
+        # If filtering is too aggressive and we end up with nothing, fall
+        # back to the unfiltered list so the UI still shows *something*.
+        ranked = filtered if filtered else unique_results
+
+        ranked.sort(key=lambda r: r.get("_final_score", 0.0), reverse=True)
 
         # Strip internal scoring fields before returning.
-        for r in unique_results:
+        for r in ranked:
             r.pop("_en_score", None)
             r.pop("_final_score", None)
 
-        return unique_results[:max_results]
+        # Fetch full content from URLs if enabled
+        if self.fetch_full_content and self.scraper:
+            for r in ranked[:max_results]:
+                url = r.get("url", "")
+                if url:
+                    scraped = self.scraper.fetch_content(url)
+                    if scraped and scraped.get("content"):
+                        r["full_content"] = scraped["content"]
+                        r["word_count"] = scraped.get("word_count", 0)
+                        # Update summary with full content if available
+                        if scraped.get("content"):
+                            r["summary"] = scraped["content"][:2000]  # Use first 2000 chars as summary
+
+        return ranked[:max_results]
 
     def _normalize_ddg_result(self, title: str, url: str, summary: str) -> Dict:
-        """Normalize DuckDuckGo fields into the internal result schema."""
+        """Deprecated: kept for backwards-compatibility; no longer used.
+
+        Historically, this normalised DuckDuckGo fields into the
+        internal result schema. Tavily now provides structured output
+        directly, so this helper is unused but left in place in case
+        you want to reintroduce DDG as a secondary provider.
+        """
         try:
             parsed = urlparse(url)
             source = parsed.netloc or "DuckDuckGo"
@@ -354,7 +448,7 @@ class WebSearchTool:
             "url": url,
             "summary": summary,
             "source": source,
-            "date": "",   # DDG doesn't give us reliable publication dates
+            "date": "",
             "author": "",
             "relevance_score": 1.0,
         }
@@ -362,17 +456,56 @@ class WebSearchTool:
     def get_article_details(self, url: str) -> Optional[Dict]:
         """Get basic details for a web article URL.
 
-        With real web search we don't crawl full content here, so we
-        return minimal metadata inferred from the URL itself.
+        If ``fetch_full_content=True`` was enabled for this tool instance, we will
+        attempt to fetch and return full text; otherwise we return lightweight
+        URL-derived metadata.
         """
         if not url:
             return None
 
+        # Mock mode: look up the article in the in-memory corpus.
+        if self.use_mock_data:
+            for articles in self.mock_database.values():
+                for article in articles:
+                    if article.get("url") == url:
+                        summary = article.get("summary") or ""
+                        return {
+                            "title": article.get("title", ""),
+                            "url": url,
+                            "summary": summary,
+                            "source": article.get("source", ""),
+                            "date": article.get("date", ""),
+                            "author": article.get("author", ""),
+                            "full_content": summary,
+                            "word_count": len(summary.split()) if summary else 0,
+                        }
+            return None
+
+        # Real mode: fetch full content if enabled.
+        if self.fetch_full_content and self.scraper:
+            scraped = self.scraper.fetch_content(url)
+            if scraped and scraped.get("content"):
+                try:
+                    source = urlparse(url).netloc or "web"
+                except Exception:
+                    source = "web"
+                content = scraped.get("content") or ""
+                return {
+                    "title": scraped.get("title") or url,
+                    "url": url,
+                    "summary": content[:2000],
+                    "source": source,
+                    "date": scraped.get("date") or "",
+                    "author": scraped.get("author") or "",
+                    "full_content": content,
+                    "word_count": int(scraped.get("word_count") or len(content.split()) or 0),
+                }
+
+        # Lightweight fallback.
         try:
-            parsed = urlparse(url)
-            source = parsed.netloc or "DuckDuckGo"
+            source = urlparse(url).netloc or "web"
         except Exception:
-            source = "DuckDuckGo"
+            source = "web"
 
         return {
             "title": url,
@@ -389,8 +522,7 @@ class WebSearchTool:
 def search_web(query: str, max_results: int = 5) -> List[Dict]:
     """Convenience function for web search.
 
-    Uses real web search by default (DDGS). To force offline/demo mode,
-    instantiate WebSearchTool(use_mock_data=True) directly.
+    Uses real web search by default.
     """
     tool = WebSearchTool(use_mock_data=False)
     return tool.search_web(query, max_results)

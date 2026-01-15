@@ -1,7 +1,3 @@
-"""
-Tests for Research Agent
-"""
-
 import pytest
 import os
 import sys

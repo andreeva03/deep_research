@@ -8,13 +8,13 @@ Flask-CORS>=4.0.0
 pytest>=7.4.0
 pytest-cov>=4.1.0
 
-# Web search integration (DuckDuckGo via DDGS)
-duckduckgo-search>=6.1.0
+# Web search integration (Tavily API)
+tavily-python>=0.5.0
 
-# Optional: For real web search API integration using direct HTTP calls
-# requests>=2.31.0
-# beautifulsoup4>=4.12.0
-# python-dotenv>=1.0.0
+# Web scraping for fetching full article content
+requests>=2.31.0
+beautifulsoup4>=4.12.0
+lxml>=5.0.0
 
 # Optional: For PDF support in file retrieval
 # Uncomment if needed
@@ -25,6 +25,11 @@ duckduckgo-search>=6.1.0
 # Uncomment if needed
 # nltk>=3.8.0
 # spacy>=3.7.0
+
+# LLM + LangChain integration (optional, for DeepSeek API)
+langchain>=0.3.0
+langchain-openai>=0.2.0
+python-dotenv>=1.0.0
 
 # Development tools
 # black>=23.0.0
