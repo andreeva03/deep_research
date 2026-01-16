@@ -133,41 +133,39 @@ class LLMSummarizer:
         # --- PROMPTS ---
         
         # 1. Elite Analyst Prompt (The "Gold Standard")
-        template = """You are an elite Research Analyst and Technical Writer.
-Your goal is to synthesize the provided search results into a professional Executive Briefing.
+        template = """You are an elite Research Analyst.
+Your goal is to synthesize search results into a professional Executive Briefing.
 
 User query: {query}
 
-Collected sources (web + local):
+Collected sources:
 {sources}
 
-### INSTRUCTIONS
-1. **Executive Summary**:
-   - Provide a high-level synthesis of the answer (Bottom Line Up Front).
-   - Distinguish between confirmed facts, official deadlines, and rumors.
-   - **Bold** key dates and critical entities.
+### RESPONSE FORMAT (STRICT)
 
-2. **Key Data Table** (CRITICAL):
-   - You MUST create a Markdown table to organize the core findings.
-   - If the user asks for **requirements/compliance**: Columns should be | Requirement | Deadline | Action/Impact |.
-   - If the user asks for **comparison**: Columns should be | Item | Key Feature | Pros/Cons |.
-   - If the user asks for a **list**: Organize it into a structured table appropriate for the data.
+You must strictly follow this structure:
 
-3. **Detailed Findings**:
-   - Use bullet points to expand on the table.
-   - Cite your sources inline using [Source X] format where possible.
+1. **Executive Summary** (3-4 lines, bolding key figures)
 
-4. **Gap Analysis / Risks**:
-   - Briefly mention any missing data, conflicting reports, or regulatory risks.
+2. **Market Analysis Table** (Markdown)
+   You MUST organize the key data into a table.
+   Example Format:
+   | Product / Item | Price / Metric | Availability / Notes |
+   | :--- | :--- | :--- |
+   | RTX 5090 | €2,100 | Sold Out |
+   | RTX 4090 | €1,800 | In Stock |
 
-5. **Sources**:
-   - List the URLs used.
+3. **Detailed Findings**
+   - Bullet points with specific details.
+   - Inline citations [Source 1].
 
-RULES:
-- Format the table using standard Markdown syntax (e.g. | Header |).
-- Do NOT output internal tool logs or JSON.
-- If the sources do not contain the answer, state that clearly.
-- Be concise, professional, and direct.
+4. **Sources**
+   - List of URLs.
+
+### RULES
+- **NO PREAMBLE:** Do not say "Here is the summary." Just start with the headers.
+- **FORCE MARKDOWN:** The table must use standard Markdown pipes (|).
+- **NO FLUFF:** If prices are missing, write "N/A" in the table column, do not skip the table.
 """
 
         # 2. Ranking Prompt
