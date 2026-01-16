@@ -37,13 +37,13 @@
         <div class="search-container">
           <div class="search-wrapper">
             <div class="search-input-group">
-              <input
-                type="text"
+              <textarea
                 id="searchInput"
-                class="search-input"
+                class="search-input search-input-auto"
                 placeholder="What would you like to research?"
                 autocomplete="off"
-              />
+                rows="1"
+              ></textarea>
               <button id="searchBtn" class="search-btn" type="button">
                 <span class="btn-text">Search</span>
                 <span class="btn-loader"></span>
@@ -53,7 +53,7 @@
             <div class="search-filters">
               <div class="filter-group">
                 <label class="filter-toggle">
-                  <input type="checkbox" id="includeLocal" checked />
+                  <input type="checkbox" id="includeLocal" />
                   <span class="toggle-slider"></span>
                   <span class="toggle-label">Local Documents</span>
                 </label>
@@ -64,20 +64,44 @@
                 </label>
               </div>
 
-              <div class="filter-select">
-                <label for="maxResults">Results:</label>
-                <select id="maxResults">
-                  <option value="3">3</option>
-                  <option value="5" selected>5</option>
-                  <option value="10">10</option>
-                  <option value="15">15</option>
-                </select>
+              <!-- Results count is fixed to 5 for now (simpler UX) -->
+              <input type="hidden" id="maxResults" value="5" />
+
+              <!-- Import local file(s) into research_docs -->
+              <div class="import-row">
+                <input id="importFile" type="file" class="import-input" />
+                <button id="importBtn" class="action-btn" type="button">Import file</button>
               </div>
             </div>
           </div>
 
           <div class="quick-actions"></div>
         </div>
+
+        <!-- Inline results: renders directly under the search bar (landing view) -->
+        <section id="inlineResults" class="inline-results hidden" aria-live="polite">
+          <header class="inline-results-header">
+            <div class="inline-results-title-wrap">
+              <div class="inline-results-kicker">Research Results</div>
+              <h2 class="inline-results-title" data-inline-results-title>—</h2>
+              <div class="inline-results-meta" data-inline-results-meta></div>
+            </div>
+          </header>
+
+          <article class="inline-results-content report-prose" data-inline-results-content></article>
+
+          <form id="followUpForm" class="follow-up" autocomplete="off">
+            <label class="follow-up-label" for="followUpInput">Follow-up question</label>
+            <div class="follow-up-row">
+              <textarea id="followUpInput" class="follow-up-input" rows="1" placeholder="Ask a follow-up based on these results… (Shift+Enter for newline)"></textarea>
+              <button id="followUpBtn" class="search-btn" type="submit">
+                <span class="btn-text">Ask</span>
+                <span class="btn-loader"></span>
+              </button>
+            </div>
+            <div class="follow-up-hint">Runs another research query using the current report as context.</div>
+          </form>
+        </section>
       </section>
     </section>
 
@@ -124,7 +148,7 @@
             <div class="sidebar-section-title">Search sources</div>
             <div class="sidebar-toggles">
               <label class="filter-toggle">
-                <input type="checkbox" id="includeLocalSidebar" checked />
+                <input type="checkbox" id="includeLocalSidebar" />
                 <span class="toggle-slider"></span>
                 <span class="toggle-label">Local Documents</span>
               </label>

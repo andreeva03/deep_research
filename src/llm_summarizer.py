@@ -39,7 +39,9 @@ from langchain_core.prompts import PromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 
 # Load environment variables from .env file
-load_dotenv()
+# Use override=True so edits to `.env` always take effect even if the process
+# already has env vars set from a parent shell/session.
+load_dotenv(override=True)
 
 
 class LLMSummarizer:
@@ -58,6 +60,8 @@ class LLMSummarizer:
         api_key: Optional[str] = None,
         provider: Optional[str] = None,
         base_url: Optional[str] = None,
+        request_timeout_s: Optional[float] = None,
+        max_retries: Optional[int] = None,
     ) -> None:
         """Configure the underlying LLM client.
 
@@ -86,6 +90,63 @@ class LLMSummarizer:
 
         provider = (provider or os.getenv("LLM_PROVIDER") or "glm").strip().lower()
 
+        # Network safety: some gateways can hang without a default timeout.
+        # Deep research runs can take 2–10 minutes, so the deep-research model
+        # gets a larger default even when the env var is not set.
+        if request_timeout_s is None:
+            env_timeout = os.getenv("LLM_REQUEST_TIMEOUT_S")
+            if env_timeout is not None and env_timeout.strip() != "":
+                try:
+                    request_timeout_s = float(env_timeout)
+                except Exception:
+                    request_timeout_s = 30
+            else:
+                # model_name may not be known yet; resolve it from env if needed.
+                model_hint = model_name or os.getenv("LLM_MODEL")
+                model_hint_norm = (model_hint or "").strip().lower()
+
+                # Accept both plain and namespaced model identifiers.
+                # Example in `.env`: `openai.openai/o4-mini-deep-research`
+                is_deep_research = (
+                    provider == "openai"
+                    and (
+                        model_hint_norm == "o4-mini-deep-research"
+                        or model_hint_norm.endswith("/o4-mini-deep-research")
+                    )
+                )
+                request_timeout_s = 600 if is_deep_research else 30
+
+        if max_retries is None:
+            try:
+                max_retries = int(os.getenv("LLM_MAX_RETRIES") or 2)
+            except Exception:
+                max_retries = 2
+
+        # Debug diagnostics (do not leak secrets): log the key source and a short fingerprint.
+        # This helps catch common config issues like leading/trailing whitespace in .env.
+        if os.getenv("DEBUG_LLM_CONFIG") == "1":
+            env_openai_key = os.getenv("OPENAI_API_KEY")
+            env_glm_key = os.getenv("GLM_API_KEY")
+
+            def _fingerprint(k: Optional[str]) -> str:
+                if not k:
+                    return "(missing)"
+                k2 = k.strip()
+                if not k2:
+                    return "(blank-after-strip)"
+                return f"len={len(k)} strip_len={len(k2)} prefix={k2[:3]} suffix={k2[-4:]}"
+
+            print(
+                "[LLM config] provider=%s model_env=%s openai_base_url_env=%s openai_key=%s glm_key=%s"
+                % (
+                    provider,
+                    os.getenv("LLM_MODEL"),
+                    os.getenv("OPENAI_BASE_URL"),
+                    _fingerprint(env_openai_key),
+                    _fingerprint(env_glm_key),
+                )
+            )
+
         if model_name is None:
             model_name = os.getenv("LLM_MODEL")
 
@@ -97,7 +158,8 @@ class LLMSummarizer:
                 base_url = os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1"
 
             if api_key is None:
-                api_key = os.getenv("OPENAI_API_KEY")
+                # Be forgiving: .env often ends up with a leading space after '='.
+                api_key = (os.getenv("OPENAI_API_KEY") or "").strip() or None
 
             if not api_key:
                 raise ValueError(
@@ -105,12 +167,52 @@ class LLMSummarizer:
                     "environment variable or pass api_key parameter."
                 )
 
-            self.llm = ChatOpenAI(
-                model=model_name,
-                temperature=temperature,
+            # Split models:
+            # - `rewrite_llm` should be fast/cheap and broadly supported by gateways.
+            # - `llm` can be the heavy deep-research model.
+            rewrite_model = (os.getenv("LLM_REWRITE_MODEL") or "gpt-4o-mini").strip()
+
+            model_norm = (model_name or "").strip().lower()
+            is_deep_research_model = (
+                model_norm == "o4-mini-deep-research"
+                or model_norm.endswith("/o4-mini-deep-research")
+            )
+
+            # Query rewriter: always use the rewrite_model (never deep research)
+            self.rewrite_llm = ChatOpenAI(
+                model=rewrite_model,
+                temperature=0,
                 api_key=api_key,
                 base_url=base_url,
+                timeout=min(float(request_timeout_s), 60.0),
+                max_retries=max_retries,
+                model_kwargs={"stream": False},
             )
+
+            # Summarizer:
+            # For deep-research models via LiteLLM/gateways, avoid unsupported params
+            # and explicitly disable streaming.
+            summarizer_kwargs = {"stream": False} if is_deep_research_model else {"stream": False}
+
+            if is_deep_research_model:
+                self.llm = ChatOpenAI(
+                    model=model_name,
+                    api_key=api_key,
+                    base_url=base_url,
+                    timeout=request_timeout_s,
+                    max_retries=max_retries,
+                    model_kwargs=summarizer_kwargs,
+                )
+            else:
+                self.llm = ChatOpenAI(
+                    model=model_name,
+                    temperature=temperature,
+                    api_key=api_key,
+                    base_url=base_url,
+                    timeout=request_timeout_s,
+                    max_retries=max_retries,
+                    model_kwargs=summarizer_kwargs,
+                )
 
         else:
             # Default to GLM
@@ -121,7 +223,7 @@ class LLMSummarizer:
                 base_url = "https://open.bigmodel.cn/api/paas/v4/"
 
             if api_key is None:
-                api_key = os.getenv("GLM_API_KEY")
+                api_key = (os.getenv("GLM_API_KEY") or "").strip() or None
 
             if not api_key:
                 raise ValueError(
@@ -134,6 +236,8 @@ class LLMSummarizer:
                 temperature=temperature,
                 api_key=api_key,
                 base_url=base_url,
+                timeout=request_timeout_s,
+                max_retries=max_retries,
             )
 
         # Standard prompt for normal research queries
@@ -144,25 +248,23 @@ User query: {query}
 Collected sources (web + local):
 {sources}
 
-Create a structured answer with these sections:
+SYSTEM INSTRUCTION: After the research is complete, you MUST synthesize the findings into this format:
 
-Overview
-- Found X source(s) for 'query'.
-- Web coverage: X article(s) from the open web.
-- Local coverage: X document(s) from your research folder.
+Executive Summary (3 sentences)
 
-Key points from web articles
-- [bullet points]
+Compliance Table (Columns: Requirement, Deadline, Impact)
 
-Key points from local documents
-- [bullet points]
+Gap Analysis (List 3 risks)
 
-Most frequent keywords and phrases across sources
-- [keywords]
+Sources (List URLs)
+
+Do not output raw search data. Output only the final report.
 
 RULES:
-- Always answer in English
-- Use facts from sources, don't invent
+- Always answer in English.
+- Do NOT include tool output, JSON dumps, or debugging traces.
+- Do NOT invent facts; if something is unknown, say so.
+- Be concise and structured.
 """
 
         # Specialized prompt for ranking queries
@@ -235,6 +337,77 @@ Search query:"""
         self.query_prompt = PromptTemplate.from_template(query_template)
         self.parser = StrOutputParser()
 
+    def _extract_text_from_chain_output(self, output: object) -> str:
+        """Normalize LangChain outputs to a plain string.
+
+        Some LLM backends can return message objects or nested structures.
+        This function ensures we always return the final assistant text.
+        """
+        # Common case: already a string
+        if isinstance(output, str):
+            return output
+
+        # LangChain message types often expose `.content`
+        content = getattr(output, "content", None)
+        if isinstance(content, str):
+            return content
+
+        # Fallbacks: dict-like
+        if isinstance(output, dict):
+            for k in ("content", "text", "output_text"):
+                v = output.get(k)
+                if isinstance(v, str):
+                    return v
+
+        return str(output)
+
+    def _strip_tool_logs(self, text: str) -> str:
+        """Strip raw tool/search logs if the model emits them.
+
+        When using reasoning/deep-research models via some gateways, the model
+        may include intermediate tool traces or debug blocks. The UI expects a
+        clean final summary, so we conservatively remove obvious trace blocks.
+        """
+        if not text:
+            return text
+
+        t = str(text)
+
+        # Drop fenced blocks that look like logs
+        # e.g. ```log ...```, ```json ...``` that contain tool/search traces.
+        import re
+
+        def _remove_fenced(m: re.Match) -> str:
+            body = m.group(2) or ""
+            # Keep code blocks that look like actual user-facing snippets.
+            # Remove if it contains typical trace markers.
+            markers = [
+                "tool:",
+                "tavily",
+                "search results",
+                "web_search",
+                "execution",
+                "quality_gate",
+                "raw",
+                "trace",
+            ]
+            b = body.lower()
+            if any(x in b for x in markers):
+                return ""
+            return m.group(0)
+
+        t = re.sub(r"```(\w+)?\n([\s\S]*?)```", _remove_fenced, t)
+
+        # Remove inline trace prefixes like: "[tool] ..." lines.
+        lines = []
+        for line in t.splitlines():
+            ll = line.strip().lower()
+            if ll.startswith("[tool") or ll.startswith("tool:") or ll.startswith("[search"):
+                continue
+            lines.append(line)
+
+        return "\n".join(lines).strip()
+
     def _format_sources(
         self, web_results: List[Dict], local_results: List[Dict]
     ) -> str:
@@ -282,24 +455,27 @@ Search query:"""
     def rewrite_query(self, query: str) -> str:
         """Rewrite a user question into a search-engine-friendly query.
 
-        This uses the GLM API via LangChain to turn a
-        verbose or ambiguous research question into a compact query string
-        that works better with DDG/other search engines. The backend can
-        call this before hitting the web search tool.
+        This is an optional helper step. It MUST NOT block research execution.
+
+        If ANY exception occurs (model not found, auth errors, rate limits,
+        timeouts, gateway issues), we log a warning and proceed with the
+        original query.
         """
 
         try:
-            chain = self.query_prompt | self.llm | self.parser
+            chain = self.query_prompt | self.rewrite_llm | self.parser
             rewritten = chain.invoke({"query": query}).strip()
+
             # Be conservative: if the LLM returns something empty or
             # obviously broken, fall back to the original query.
             if not rewritten:
                 return query
+
             # Use only the first line to avoid any accidental extra text.
             first_line = rewritten.splitlines()[0].strip()
             return first_line or query
-        except Exception as e:  # pragma: no cover - defensive path
-            print(f"[LLM query rewrite error] Using original query: {e}")
+        except Exception as e:  # pragma: no cover - soft-fail by design
+            print(f"Query rewrite failed: {e}. Proceeding with original query.")
             return query
 
     def _is_ranking_query(self, query: str) -> bool:
@@ -319,11 +495,20 @@ Search query:"""
         """Generate a structured natural-language summary with the LLM."""
 
         sources_text = self._format_sources(web_results, local_results)
-        
+
         # Use ranking prompt for ranking queries, standard prompt otherwise
         if self._is_ranking_query(query):
             chain = self.ranking_prompt | self.llm | self.parser
         else:
             chain = self.prompt | self.llm | self.parser
-            
-        return chain.invoke({"query": query, "sources": sources_text})
+
+        out = chain.invoke({"query": query, "sources": sources_text})
+        text = self._extract_text_from_chain_output(out)
+        text = self._strip_tool_logs(text)
+
+        # Defensive: if the model/gateway returned an empty string (often happens
+        # when only tool traces are emitted), surface a minimal fallback.
+        if not text.strip():
+            return "Overview\n- No final summary text was returned by the model."
+
+        return text

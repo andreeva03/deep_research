@@ -51,7 +51,12 @@ class WebScraper:
             return None
 
         try:
-            response = self.session.get(url, timeout=self.timeout)
+            # Some sites (e.g., Medium, OpenAI) return 403 unless a realistic
+            # browser User-Agent is provided.
+            headers = {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
+            }
+            response = self.session.get(url, headers=headers, timeout=self.timeout)
             response.raise_for_status()
             
             # Parse the HTML

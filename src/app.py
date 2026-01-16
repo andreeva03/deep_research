@@ -32,35 +32,33 @@ app = Flask(
 CORS(app)
 
 # Initialize the research agent
-# To enable LLM-powered summaries via LangChain + GLM API, set use_llm=True.
-# You can also override the default GLM model via llm_model, for example
-# llm_model="glm-4", "glm-4-flash", "glm-4-plus", or "glm-4-air".
-# Note: Requires GLM_API_KEY to be set in .env file or environment variable.
 #
-# To enable full content fetching from websites (for extracting specific data like
-# product models, prices, and specifications), set fetch_full_content=True.
-# IMPORTANT: LLM mode requires a valid `GLM_API_KEY`. If the key is missing or
-# invalid/expired, the app will fall back to heuristic summarisation.
+# This app supports two LLM backends via [`LLMSummarizer`](src/llm_summarizer.py:45):
+# - OpenAI (recommended): set `LLM_PROVIDER=openai` + `OPENAI_API_KEY`
+# - GLM (Zhipu): set `LLM_PROVIDER=glm` + `GLM_API_KEY`
+#
+# In both cases, `use_llm=True` means: attempt to use the LLM for EVERY query
+# (query rewrite + final summary), and fall back to heuristic summaries only if
+# the LLM is unavailable.
 try:
     agent = ResearchAgent(
         docs_directory="research_docs",
         use_llm=True,
-        llm_model=None,  # use default from LLMSummarizer (currently "glm-4")
+        llm_model=None,  # use default from LLMSummarizer (env-driven)
         fetch_full_content=True,  # Fetch full article content for deeper analysis
         use_mock_web_search=False,  # Real Tavily web search
     )
-    print("LLM summarization enabled with GLM API")
+    print("LLM summarization enabled")
     print("Full content fetching enabled for web search")
 except Exception as e:
-    # GLM can throw runtime auth errors (401) on first use if the token is
-    # expired/invalid. Don't crash the server; just disable LLM features.
+    # If the key is missing/invalid, don't crash the server; keep the UI usable.
     print(f"Warning: LLM unavailable ({e})")
     print("Falling back to heuristic summarization (LLM disabled)")
     agent = ResearchAgent(
         docs_directory="research_docs",
         use_llm=False,
-        fetch_full_content=True,  # Still enable full content fetching
-        use_mock_web_search=False,  # Real Tavily web search
+        fetch_full_content=True,
+        use_mock_web_search=False,
     )
     print("Full content fetching enabled for web search")
 

@@ -59,6 +59,9 @@ document.addEventListener('DOMContentLoaded', () => {
 function initializeApp() {
     initializeTheme();
     setupEventListeners();
+    setupAutoGrowSearchInput();
+    setupInlineFollowUp();
+    setupImportFiles();
 
     // Old UI sections (Documents/History) are no longer rendered in the Jinja template.
     // Keeping the API calls disabled prevents errors.
@@ -66,6 +69,135 @@ function initializeApp() {
 
     syncSidebarFiltersFromLanding();
     updateFilterChips();
+}
+
+function setupInlineFollowUp() {
+    const form = document.getElementById('followUpForm');
+    const input = document.getElementById('followUpInput');
+
+    if (!form || !input) return;
+
+    // Auto-grow follow-up textarea
+    function autoGrow() {
+        input.style.height = 'auto';
+        input.style.height = `${Math.min(input.scrollHeight, 180)}px`;
+    }
+    input.addEventListener('input', autoGrow);
+    autoGrow();
+
+    // Enter submits, Shift+Enter newline
+    input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            form.requestSubmit();
+        }
+    });
+
+    form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+
+        const followUp = (input.value || '').trim();
+        if (!followUp) {
+            showToast('Please enter a follow-up question', 'warning');
+            input.focus();
+            return;
+        }
+
+        if (state.isLoading) return;
+
+        // Ground follow-up in the current report.
+        // IMPORTANT: Web search providers often enforce a short max query length
+        // (e.g. 400 chars). Sending the entire report as part of `query` can
+        // exceed that limit and break follow-ups.
+        const composedQuery = followUp;
+
+        try {
+            const max = parseInt(elements.maxResults?.value || '5');
+            const includeLocal = Boolean(elements.includeLocal?.checked);
+            const includeWeb = Boolean(elements.includeWeb?.checked);
+
+            // Stay on landing view and keep the main search input unchanged.
+            // Follow-ups should not overwrite the primary search box.
+            switchView('landing');
+            setReportStatus(`Follow-up: ${followUp}`);
+            renderInlineResultsLoading();
+            setLoading(true);
+
+            const results = await apiRequest('/research', {
+                method: 'POST',
+                body: JSON.stringify({
+                    query: composedQuery,
+                    max_web_results: max,
+                    max_file_results: max,
+                    include_local: includeLocal,
+                    include_web: includeWeb
+                })
+            });
+
+            state.currentResults = results;
+            hydrateInlineResultsFromResults(results);
+
+            // Keep the follow-up question in the follow-up box (requested).
+            // Users often want to iterate/refine without retyping.
+            // input.value = '';
+            autoGrow();
+
+            showToast('Follow-up completed', 'success');
+        } catch (error) {
+            setReportStatus(`Error: ${error.message}`);
+            showToast(error.message, 'error');
+        } finally {
+            setLoading(false);
+            clearReportStatusAfterDelay();
+        }
+    });
+}
+
+function renderInlineResultsLoading() {
+    const root = document.getElementById('inlineResults');
+    if (!root) return;
+
+    const contentEl = root.querySelector('[data-inline-results-content]');
+    if (!contentEl) return;
+
+    root.classList.remove('hidden');
+
+    contentEl.innerHTML = `
+        <div class="report-loading">
+            <div class="report-loading-line"></div>
+            <div class="report-loading-line"></div>
+            <div class="report-loading-line"></div>
+            <div class="report-loading-line short"></div>
+        </div>
+    `;
+}
+
+function setupAutoGrowSearchInput() {
+    const el = elements.searchInput;
+    if (!el) return;
+
+    // Only applies to the new textarea-based search input.
+    const isTextarea = (el.tagName || '').toLowerCase() === 'textarea';
+    if (!isTextarea) return;
+
+    function autoGrow() {
+        // Reset then grow to fit content.
+        el.style.height = 'auto';
+        el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
+    }
+
+    el.addEventListener('input', autoGrow);
+
+    // Enter submits, Shift+Enter adds a newline.
+    el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            performSearch();
+        }
+    });
+
+    // Initialize height for prefilled/remembered content.
+    autoGrow();
 }
 
 function initializeTheme() {
@@ -136,9 +268,16 @@ function setupEventListeners() {
         elements.searchBtn.addEventListener('click', performSearch);
     }
     if (elements.searchInput) {
-        elements.searchInput.addEventListener('keypress', (e) => {
-            if (e.key === 'Enter') performSearch();
-        });
+        // For textarea search input, Enter handling is managed by setupAutoGrowSearchInput()
+        // so Shift+Enter can create newlines.
+        const isTextarea = (elements.searchInput.tagName || '').toLowerCase() === 'textarea';
+
+        if (!isTextarea) {
+            elements.searchInput.addEventListener('keypress', (e) => {
+                if (e.key === 'Enter') performSearch();
+            });
+        }
+
         elements.searchInput.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
                 elements.searchInput.value = '';
@@ -198,6 +337,48 @@ function setupEventListeners() {
 
     // Keyboard Navigation
     document.addEventListener('keydown', handleGlobalKeydown);
+}
+
+function setupImportFiles() {
+    const fileInput = document.getElementById('importFile');
+    const importBtn = document.getElementById('importBtn');
+
+    if (!fileInput || !importBtn) return;
+
+    importBtn.addEventListener('click', async () => {
+        const file = fileInput.files && fileInput.files[0];
+        if (!file) {
+            showToast('Choose a file to import', 'warning');
+            return;
+        }
+
+        const fd = new FormData();
+        fd.append('file', file);
+
+        importBtn.disabled = true;
+        try {
+            const resp = await fetch(`${API_BASE}/documents`, {
+                method: 'POST',
+                body: fd
+            });
+
+            if (!resp.ok) {
+                const error = await resp.json().catch(() => ({ error: 'Failed to import file' }));
+                throw new Error(error.error || 'Failed to import file');
+            }
+
+            const data = await resp.json().catch(() => ({}));
+            const name = data.filename || file.name;
+            showToast(`Imported: ${name}`, 'success');
+
+            // Clear chooser so user can re-import another file.
+            fileInput.value = '';
+        } catch (e) {
+            showToast(e.message || 'Import failed', 'error');
+        } finally {
+            importBtn.disabled = false;
+        }
+    });
 }
 
 function handleGlobalKeydown(e) {
@@ -270,8 +451,15 @@ async function performSearch() {
 
     if (state.isLoading) return;
 
-    // Transition immediately for a professional “workspace” feel
-    switchView('workspace');
+    // Keep results under the search bar (stay on landing view).
+    switchView('landing');
+
+    // Smooth scroll so the user sees the results area right under the search.
+    const searchSection = document.getElementById('searchSection');
+    if (searchSection && typeof searchSection.scrollIntoView === 'function') {
+        searchSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
     setReportStatus(`Researching: ${query}`);
     renderReportLoading();
 
@@ -293,8 +481,9 @@ async function performSearch() {
             })
         });
 
+
         state.currentResults = results;
-        hydrateReportFromResults(results);
+        hydrateInlineResultsFromResults(results);
         showToast('Research completed successfully', 'success');
     } catch (error) {
         setReportStatus(`Error: ${error.message}`);
@@ -316,16 +505,116 @@ function hydrateReportFromResults(results) {
     if (elements.reportMeta) {
         const parts = [];
         if (ts && !isNaN(ts.getTime())) parts.push(ts.toLocaleString());
+
+        // If the user is viewing a web-only run, avoid showing redundant
+        // “0 local / X web”. Keep the meta compact and non-repetitive.
         const webCount = results?.web_results?.length || 0;
         const localCount = results?.local_results?.length || 0;
+
         parts.push(`${webCount + localCount} sources`);
-        parts.push(`${localCount} local / ${webCount} web`);
+
+        if (localCount === 0 && webCount > 0) {
+            parts.push(`${webCount} web`);
+        } else if (webCount === 0 && localCount > 0) {
+            parts.push(`${localCount} local`);
+        } else {
+            parts.push(`${localCount} local / ${webCount} web`);
+        }
+
         elements.reportMeta.textContent = parts.join(' • ');
     }
 
     // Compose a richer markdown report from existing fields (no backend changes)
     const md = buildReportMarkdown(results);
     renderReportMarkdown(md);
+}
+
+function hydrateInlineResultsFromResults(results) {
+    const query = results?.query || '';
+    const summary = (results?.summary || '').trim();
+    const web = results?.web_results || [];
+    const local = results?.local_results || [];
+
+    const root = document.getElementById('inlineResults');
+    if (!root) {
+        // Fallback: if inline container isn't present, render into workspace.
+        hydrateReportFromResults(results);
+        switchView('workspace');
+        return;
+    }
+
+    const ts = results?.timestamp ? new Date(results.timestamp) : null;
+    const metaParts = [];
+    if (ts && !isNaN(ts.getTime())) metaParts.push(ts.toLocaleString());
+    metaParts.push(`${web.length + local.length} sources`);
+
+    // Same compactness rule for the inline results meta.
+    if (local.length === 0 && web.length > 0) {
+        metaParts.push(`${web.length} web`);
+    } else if (web.length === 0 && local.length > 0) {
+        metaParts.push(`${local.length} local`);
+    } else {
+        metaParts.push(`${local.length} local / ${web.length} web`);
+    }
+
+    const lines = [];
+    if (summary) {
+        lines.push(summary);
+    } else {
+        lines.push('No summary returned.');
+    }
+
+    // If the backend summary already contains a "Web sources" section (ranking
+    // output does), don't duplicate it by appending the UI-generated list.
+    const summaryHasWebSourcesSection = /^\s*web sources\s*$/im.test(summary);
+
+    if (web.length && !summaryHasWebSourcesSection) {
+        lines.push('');
+        lines.push('## Web sources');
+        for (const r of web) {
+            const title = r.title || r.url || 'Source';
+            const url = r.url || '';
+            const source = r.source ? ` — ${r.source}` : '';
+
+            // Use HTML anchor so we can force opening in a new tab.
+            // marked will keep this anchor tag when rendering.
+            const safeTitle = escapeHtml(title);
+            const safeUrl = escapeHtml(url);
+            lines.push(`- <a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${safeTitle}</a>${source}`);
+        }
+    }
+
+    if (local.length) {
+        lines.push('');
+        lines.push('## Local documents');
+        for (const r of local) {
+            const fn = r.filename || 'Document';
+            const score = typeof r.relevance_score === 'number' ? ` (${Math.round(r.relevance_score * 100)}%)` : '';
+            lines.push(`- ${fn}${score}`);
+        }
+    }
+
+    root.classList.remove('hidden');
+
+    const titleEl = root.querySelector('[data-inline-results-title]');
+    const metaEl = root.querySelector('[data-inline-results-meta]');
+    const contentEl = root.querySelector('[data-inline-results-content]');
+
+    if (titleEl) titleEl.textContent = query || 'Research Results';
+    if (metaEl) metaEl.textContent = metaParts.join(' • ');
+
+    const markdown = lines.join('\n');
+    const markedGlobal = window.marked;
+    if (contentEl) {
+        if (markedGlobal && typeof markedGlobal.parse === 'function') {
+            contentEl.innerHTML = markedGlobal.parse(markdown);
+        } else {
+            contentEl.innerHTML = `<pre>${escapeHtml(markdown)}</pre>`;
+        }
+    }
+
+    // Bring results into view under the search bar.
+    root.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function buildReportMarkdown(results) {
@@ -353,7 +642,10 @@ function buildReportMarkdown(results) {
             const title = r.title || r.url || 'Source';
             const url = r.url || '';
             const source = r.source ? ` — ${r.source}` : '';
-            lines.push(`- [${title}](${url})${source}`);
+
+            const safeTitle = escapeHtml(title);
+            const safeUrl = escapeHtml(url);
+            lines.push(`- <a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${safeTitle}</a>${source}`);
         }
         lines.push('');
     }
@@ -913,17 +1205,77 @@ function addChatMessage(role, text) {
     elements.chatMessages.scrollTop = elements.chatMessages.scrollHeight;
 }
 
-function handleChatSubmit(e) {
+async function handleChatSubmit(e) {
     e.preventDefault();
 
     const text = elements.chatInput?.value?.trim();
     if (!text) return;
 
+    // Treat sidebar chat as a follow-up query runner.
+    // It will reuse the current filters and update the existing report in-place.
+
     addChatMessage('user', text);
     elements.chatInput.value = '';
 
-    // UI-only response for now (per your instruction to keep backend logic unchanged)
-    addChatMessage('assistant', 'Chat backend is not enabled yet in this version. Use “New Search” or refine your query to update the report.');
+    const hasReport = Boolean(
+        state.currentResults &&
+        (state.currentResults.summary || (state.currentResults.web_results || []).length || (state.currentResults.local_results || []).length)
+    );
+
+    // Keep follow-up queries short; don't embed full report context into `query`.
+    // Otherwise downstream web search APIs may reject the request due to query
+    // length limits.
+    const composedQuery = text;
+
+    try {
+        const max = parseInt(elements.maxResults?.value || '5');
+        const includeLocal = Boolean(elements.includeLocal?.checked);
+        const includeWeb = Boolean(elements.includeWeb?.checked);
+
+        // If the user is on landing view, update inline results there;
+        // otherwise update the workspace report.
+        const useInline = state.view === 'landing' && Boolean(document.getElementById('inlineResults'));
+
+        if (useInline) {
+            setReportStatus(`Follow-up: ${text}`);
+            renderReportLoading();
+        } else {
+            switchView('workspace');
+            setReportStatus(`Follow-up: ${text}`);
+            renderReportLoading();
+        }
+
+        setLoading(true);
+
+        const results = await apiRequest('/research', {
+            method: 'POST',
+            body: JSON.stringify({
+                query: composedQuery,
+                max_web_results: max,
+                max_file_results: max,
+                include_local: includeLocal,
+                include_web: includeWeb
+            })
+        });
+
+        state.currentResults = results;
+
+        if (useInline) {
+            hydrateInlineResultsFromResults(results);
+        } else {
+            hydrateReportFromResults(results);
+        }
+
+        showToast('Follow-up completed', 'success');
+        addChatMessage('assistant', 'Updated the report with your follow-up.');
+    } catch (error) {
+        setReportStatus(`Error: ${error.message}`);
+        showToast(error.message, 'error');
+        addChatMessage('assistant', `Error running follow-up: ${error.message}`);
+    } finally {
+        setLoading(false);
+        clearReportStatusAfterDelay();
+    }
 }
 
 // Expose functions globally for inline event handlers

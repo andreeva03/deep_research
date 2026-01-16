@@ -229,8 +229,19 @@ class WebSearchTool:
         Tavily returns structured results (title, url, content, score, etc.)
         so we can keep rich metadata for deep research and citations while
         still post-processing for English bias and relevance.
+
+        Note on query length:
+        - Some providers enforce short query limits (often ~400 chars).
+        - If the user types a very long prompt in the UI, we truncate before
+          calling Tavily to avoid hard failures.
         """
         raw_results: List[Dict] = []
+
+        # Defensive: avoid upstream query-length hard errors.
+        # Keep enough length for real search intent while staying under typical limits.
+        max_len = int(os.getenv("WEB_QUERY_MAX_CHARS") or 380)
+        if max_len > 0 and len(query) > max_len:
+            query = query[:max_len].rstrip()
 
         # 1) Build a more focused query by extracting any explicit key
         #    phrases inside parentheses, e.g. (GDPR, AI Act).
