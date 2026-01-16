@@ -51,14 +51,18 @@ class WebScraper:
             return None
 
         try:
-            # Some sites (e.g., Medium, OpenAI) return 403 unless a realistic
-            # browser User-Agent is provided.
+            # Stealth Mode: mimic a real Chrome browser on Windows to reduce 403 blocks.
             headers = {
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+                "Accept-Language": "en-US,en;q=0.5",
+                "Accept-Encoding": "gzip, deflate, br",
+                "Referer": "https://www.google.com/",
             }
+
             response = self.session.get(url, headers=headers, timeout=self.timeout)
             response.raise_for_status()
-            
+
             # Parse the HTML
             soup = BeautifulSoup(response.content, "lxml")
             
@@ -81,6 +85,10 @@ class WebScraper:
                 "source": urlparse(url).netloc,
             }
             
+        except requests.exceptions.SSLError as e:
+            # Keep TLS verification enabled, but handle SSL issues gracefully.
+            print(f"[WebScraper] SSL error fetching {url}: {e}")
+            return None
         except requests.RequestException as e:
             print(f"[WebScraper] Failed to fetch {url}: {e}")
             return None

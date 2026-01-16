@@ -71,7 +71,7 @@ class ResearchAgent:
         # and behaviour remain unchanged until you explicitly enable it).
         self.llm_summarizer: Optional[LLMSummarizer]
         if use_llm:
-            self.llm_summarizer = LLMSummarizer(model_name=llm_model)
+            self.llm_summarizer = LLMSummarizer()
         else:
             self.llm_summarizer = None
 
